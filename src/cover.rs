@@ -53,7 +53,7 @@ pub enum Source {
 pub struct Cover {
     /// The file's bytes, for saving it as it is.
     pub bytes: Vec<u8>,
-    /// `jpg` or `png`.
+    /// `jpg`, `png` or `webp`.
     pub extension: &'static str,
     /// The picture's own size in pixels.
     pub size: [usize; 2],
@@ -113,7 +113,7 @@ fn read_apart(
     rx
 }
 
-/// One of the pictures stored in `path`, decoded (JPEG or PNG).
+/// One of the pictures stored in `path`, decoded (JPEG, PNG or WebP).
 pub fn picture(path: &Path, which: &Which) -> Option<Cover> {
     let bytes = match extension(path).as_str() {
         "mkv" | "mka" | "mk3d" | "webm" => matroska_picture(path, which),
@@ -197,7 +197,7 @@ fn in_folder(path: &Path) -> Option<PathBuf> {
         .filter_map(|e| {
             let path = e.path();
             let ext = extension(&path);
-            if !matches!(ext.as_str(), "jpg" | "jpeg" | "png") {
+            if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
                 return None;
             }
             let stem = path.file_stem()?.to_string_lossy().to_lowercase();
@@ -212,12 +212,13 @@ fn in_folder(path: &Path) -> Option<PathBuf> {
     })
 }
 
-/// Decode a JPEG or PNG picture.
+/// Decode a JPEG, PNG or WebP picture.
 fn decode(bytes: Vec<u8>, source: Source) -> Option<Cover> {
     let format = image::guess_format(&bytes).ok()?;
     let extension = match format {
         image::ImageFormat::Jpeg => "jpg",
         image::ImageFormat::Png => "png",
+        image::ImageFormat::WebP => "webp",
         _ => return None,
     };
     // Limits as a picture of a downloaded file may be a bomb: 64 MB of PNG
@@ -308,11 +309,11 @@ fn mp4_covr(path: &Path, take: impl Fn(usize, &[u8]) -> bool) -> Option<Vec<u8>>
     None
 }
 
-/// Whether `bytes` are a picture `decode` takes: JPEG or PNG.
+/// Whether `bytes` are a picture `decode` takes: JPEG, PNG or WebP.
 fn shown(bytes: &[u8]) -> bool {
     matches!(
         image::guess_format(bytes),
-        Ok(image::ImageFormat::Jpeg | image::ImageFormat::Png)
+        Ok(image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP)
     )
 }
 
@@ -457,8 +458,8 @@ fn attachment(r: &mut (impl Read + Seek), size: u64) -> Option<Vec<u8>> {
             }
         }
         let rank = rank(&name.to_lowercase());
-        // Only a picture that can be shown: a WebP cover would have taken
-        // the place of a small JPEG one and shown nothing.
+        // Only a picture that can be shown: a GIF or BMP cover would have
+        // taken the place of a small JPEG one and shown nothing.
         if let Some(data) = data
             && shown(&data)
             && best.as_ref().is_none_or(|(b, _)| rank < *b)
@@ -554,10 +555,31 @@ mod tests {
     #[test]
     fn a_cover_that_cannot_be_shown_is_passed() {
         let picture = png();
-        let mut files = attached("cover.webp", "image/webp", b"RIFF\0\0\0\0WEBPVP8 ");
+        let mut files = attached("cover.gif", "image/gif", b"GIF89a\x01\0\x01\0\0\0\0");
         files.extend(attached("small_cover.png", "image/png", &picture));
         let mut r = std::io::Cursor::new(&files);
         assert_eq!(attachment(&mut r, files.len() as u64), Some(picture));
+    }
+
+    /// A WebP cover (lossless here, as `image` writes it) is decoded and
+    /// saved as WebP.
+    #[test]
+    fn a_webp_cover_is_shown() {
+        let mut webp = Vec::new();
+        image::RgbaImage::from_pixel(3, 2, image::Rgba([200, 10, 10, 255]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut webp),
+                image::ImageFormat::WebP,
+            )
+            .unwrap();
+        let mut files = attached("cover.webp", "image/webp", &webp);
+        files.extend(attached("small_cover.png", "image/png", &png()));
+        let mut r = std::io::Cursor::new(&files);
+        let bytes = attachment(&mut r, files.len() as u64).unwrap();
+        assert_eq!(bytes, webp);
+        let cover = decode(bytes, Source::Embedded).unwrap();
+        assert_eq!(cover.extension, "webp");
+        assert_eq!(cover.size, [3, 2]);
     }
 
     #[test]

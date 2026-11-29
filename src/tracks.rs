@@ -455,6 +455,7 @@ pub fn codec_name(codec: &str) -> String {
         "mpeg2video" => "MPEG-2".into(),
         "mpeg4" => "MPEG-4".into(),
         "mjpeg" => "JPEG".into(),
+        "webp" => "WebP".into(),
         c if c.starts_with("pcm_") => "PCM".into(),
         c => c.to_uppercase(),
     }

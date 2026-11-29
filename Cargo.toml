@@ -38,7 +38,7 @@ skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 # Cover art: the pictures of audio tags and of MP4 (cover.rs; MKV is read by hand).
 lofty = "0.25.4"
 # Decoding a cover (already used by eframe's clipboard): JPEG and PNG only.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # egui's own rasterizer of its glyphs (the same version and features): the
 # text of the video map (video_map.rs), drawn from skrifa's outlines.
 vello_cpu = { version = "0.1.0", default-features = false, features = ["std", "u8_pipeline", "f32_pipeline"] }

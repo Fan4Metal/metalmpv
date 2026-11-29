@@ -309,7 +309,7 @@ The sound and the look of the subtitles are set on the [Video, sound and subtitl
 | Several copies | off | Each start of the player and each file opened from Explorer open a window of their own; the files of one selection still open together in one window. Off: they go to the window already open. The copies keep the same settings: each saves what was changed in it, and the positions of the files are merged |
 | Add the folder's files | off | One opened file brings the media files of its folder into the playlist |
 | Only for audio | off | Shown while the previous setting is on: only an audio file brings its folder's files, and only the audio ones (an album's tracks); a video opens alone |
-| Channel logos | on | The pictures an IPTV list gives its channels are fetched from their sites for the visible rows of the playlist, only over HTTPS and never from the local network, at most 512 KB each, PNG or JPEG only, and kept for 30 days in the `logos` folder next to the settings |
+| Channel logos | on | The pictures an IPTV list gives its channels are fetched from their sites for the visible rows of the playlist, only over HTTPS and never from the local network, at most 512 KB each, PNG, JPEG or WebP only, and kept for 30 days in the `logos` folder next to the settings |
 | On-screen messages: show messages | on | The line in the top left corner after a seek, a volume change and the like; off, only errors, files saved and the line saying where the data of an incomplete file ends are shown |
 | On-screen messages: font | default | A font installed in Windows, for the line in the top left corner; the list of fonts has a search field at its top |
 | On-screen messages: size | 100 % | 50–200 % of the usual size, which follows the height of the picture |

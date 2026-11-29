@@ -453,7 +453,7 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
             &host,
             &path,
             &format!("{}/{}", crate::APP_NAME, crate::VERSION),
-            "Accept: image/png, image/jpeg",
+            "Accept: image/png, image/jpeg, image/webp",
             TIMEOUT_MS,
             MAX_BYTES,
         )?;
@@ -476,12 +476,16 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
     Ok(body)
 }
 
-/// A PNG or JPEG picture, at most [`MAX_SIDE`] a side, as a texture of at
-/// most [`THUMB`] a side.
+/// A PNG, JPEG or WebP picture, at most [`MAX_SIDE`] a side, as a texture
+/// of at most [`THUMB`] a side.
 fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
+    use image::ImageFormat;
     let format = image::guess_format(bytes).map_err(|e| e.to_string())?;
-    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) {
-        return Err(format!("not a PNG or JPEG picture: {format:?}"));
+    if !matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
+    ) {
+        return Err(format!("not a PNG, JPEG or WebP picture: {format:?}"));
     }
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
