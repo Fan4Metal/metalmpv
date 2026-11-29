@@ -1294,11 +1294,26 @@ pub fn brief_chips_in(lang: Lang, s: &Subject) -> Vec<Chip> {
 /// A track's heading: "Audio 2: English — Commentary".
 pub fn track_heading_in(lang: Lang, track: &Track, tracks: &[Track]) -> String {
     let n = track.number(tracks);
-    let kind = kind_in(lang, track.kind, track.albumart);
     if track.albumart {
-        return kind.to_owned();
+        return cover_heading_in(lang, track, tracks);
     }
+    let kind = kind_in(lang, track.kind, false);
     format!("{kind} {n}: {}", track.name_in(lang, n))
+}
+
+/// A picture's heading among the tracks: "Cover — cover.jpg" by its title
+/// (a Matroska attachment's name); untitled, "Cover 2" among several, or
+/// "Cover" alone.
+pub fn cover_heading_in(lang: Lang, track: &Track, tracks: &[Track]) -> String {
+    let kind = kind_in(lang, Kind::Video, true);
+    if let Some(title) = track.title.as_deref().filter(|t| !t.trim().is_empty()) {
+        return format!("{kind} — {title}");
+    }
+    let covers: Vec<_> = tracks.iter().filter(|t| t.albumart).collect();
+    match covers.iter().position(|t| t.id == track.id) {
+        Some(i) if covers.len() > 1 => format!("{kind} {}", i + 1),
+        _ => kind.to_owned(),
+    }
 }
 
 /// A section as text: its title, then a line per row with the labels in
@@ -2190,5 +2205,43 @@ mod tests {
             .unwrap();
         assert_eq!(format.a.as_deref(), Some("HEVC"));
         assert_eq!(format.b.as_deref(), Some("H.264"));
+    }
+
+    /// Pictures told apart: by a Matroska attachment's name, else numbered
+    /// among several.
+    #[test]
+    fn covers_have_headings_of_their_own() {
+        let cover = |id, title: Option<&str>| Track {
+            id,
+            kind: Kind::Video,
+            albumart: true,
+            title: title.map(str::to_owned),
+            ..Track::default()
+        };
+        let named = [
+            cover(2, Some("cover.jpg")),
+            cover(3, Some("small_cover.jpg")),
+        ];
+        assert_eq!(
+            track_heading_in(Lang::Ru, &named[1], &named),
+            "Обложка — small_cover.jpg"
+        );
+        let untitled = [
+            Track {
+                id: 1,
+                kind: Kind::Video,
+                ..Track::default()
+            },
+            cover(2, None),
+            cover(3, Some(" ")),
+        ];
+        assert_eq!(
+            cover_heading_in(Lang::En, &untitled[2], &untitled),
+            "Cover 2"
+        );
+        assert_eq!(
+            cover_heading_in(Lang::En, &untitled[1], &untitled[..2]),
+            "Cover"
+        );
     }
 }

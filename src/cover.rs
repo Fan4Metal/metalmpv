@@ -62,16 +62,43 @@ pub struct Cover {
     pub source: Source,
 }
 
+/// One of a file's pictures, as mpv lists them as tracks (`albumart`): a
+/// Matroska attachment by its name (mpv's title of the track), else the
+/// `nth` from 0 (of a Matroska file's image attachments, an MP4's `covr`,
+/// the tags' pictures).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Which {
+    pub name: Option<String>,
+    pub nth: usize,
+}
+
 /// Find and decode the cover of `path` on a thread of its own; the result
 /// arrives on the receiver (`None`: there is none), and `ctx` is repainted.
 pub fn load(path: PathBuf, ctx: &egui::Context) -> Receiver<Option<Cover>> {
+    read_apart("cover", path, ctx, find)
+}
+
+/// Read and decode one of the pictures of `path` ([`picture`]) on a
+/// thread of its own, as [`load`] does.
+pub fn load_picture(path: PathBuf, which: Which, ctx: &egui::Context) -> Receiver<Option<Cover>> {
+    read_apart("picture", path, ctx, move |path| picture(path, &which))
+}
+
+/// `read` of `path` on a worker thread (a panic there is only logged), the
+/// result on the receiver.
+fn read_apart(
+    what: &'static str,
+    path: PathBuf,
+    ctx: &egui::Context,
+    read: impl FnOnce(&Path) -> Option<Cover> + Send + 'static,
+) -> Receiver<Option<Cover>> {
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
-    let _ = crate::worker::spawn("cover", move || {
+    let _ = crate::worker::spawn(what, move || {
         let started = std::time::Instant::now();
-        let cover = crate::worker::guarded(|| find(&path)).flatten();
+        let cover = crate::worker::guarded(|| read(&path)).flatten();
         log::debug!(
-            "cover of {}: {} in {:.0} ms",
+            "{what} of {}: {} in {:.0} ms",
             path.display(),
             match &cover {
                 Some(c) => format!("{}x{} {}", c.size[0], c.size[1], c.extension),
@@ -84,6 +111,20 @@ pub fn load(path: PathBuf, ctx: &egui::Context) -> Receiver<Option<Cover>> {
         }
     });
     rx
+}
+
+/// One of the pictures stored in `path`, decoded (JPEG or PNG).
+pub fn picture(path: &Path, which: &Which) -> Option<Cover> {
+    let bytes = match extension(path).as_str() {
+        "mkv" | "mka" | "mk3d" | "webm" => matroska_picture(path, which),
+        "mp4" | "m4v" | "m4a" | "m4b" | "m4p" | "mov" | "3gp" | "3g2" | "f4v" => {
+            mp4_covr(path, |i, _| i == which.nth)
+        }
+        _ => tag_pictures(path, |pictures| {
+            pictures.get(which.nth).map(|p| p.data().to_vec())
+        }),
+    }?;
+    decode(bytes, Source::Embedded)
 }
 
 /// The cover of `path`, decoded.
@@ -121,8 +162,22 @@ fn embedded(path: &Path) -> Option<Vec<u8>> {
         }
         _ => {}
     }
+    tag_pictures(path, |pictures| {
+        pictures
+            .iter()
+            .find(|p| p.pic_type() == lofty::picture::PictureType::CoverFront)
+            .or_else(|| pictures.first())
+            .map(|p| p.data().to_vec())
+    })
+}
+
+/// `choose` among the pictures of the tags of `path` (read by lofty), in
+/// their order.
+fn tag_pictures(
+    path: &Path,
+    choose: impl FnOnce(&[&lofty::picture::Picture]) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
     use lofty::file::TaggedFileExt;
-    use lofty::picture::PictureType;
     let tagged = lofty::probe::Probe::open(path)
         .ok()?
         .options(lofty::config::ParseOptions::new().read_properties(false))
@@ -130,11 +185,7 @@ fn embedded(path: &Path) -> Option<Vec<u8>> {
         .ok()?;
     let pictures: Vec<&lofty::picture::Picture> =
         tagged.tags().iter().flat_map(|t| t.pictures()).collect();
-    pictures
-        .iter()
-        .find(|p| p.pic_type() == PictureType::CoverFront)
-        .or_else(|| pictures.first())
-        .map(|p| p.data().to_vec())
+    choose(&pictures)
 }
 
 /// A cover picture in the folder of `path`.
@@ -204,8 +255,15 @@ fn decode(bytes: Vec<u8>, source: Source) -> Option<Cover> {
 // --- MP4 ----------------------------------------------------------------
 //
 // The cover is in moov/udta/meta/ilst/covr (iTunes' tags).
-/// The cover of an MP4 (or QuickTime) file.
+/// The cover of an MP4 (or QuickTime) file: the first picture of `covr`
+/// that can be shown (a BMP or GIF, or one too large, is passed).
 fn mp4_cover(path: &Path) -> Option<Vec<u8>> {
+    mp4_covr(path, |_, bytes| shown(bytes))
+}
+
+/// The first picture of an MP4's `covr` that `take` takes, given its place
+/// among them and its bytes (one too large is not read, but counted).
+fn mp4_covr(path: &Path, take: impl Fn(usize, &[u8]) -> bool) -> Option<Vec<u8>> {
     let file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let mut r = BufReader::new(file);
@@ -233,21 +291,21 @@ fn mp4_cover(path: &Path) -> Option<Vec<u8>> {
     r.seek(SeekFrom::Start(children)).ok()?;
     let ilst_end = mp4_child(&mut r, meta_end, b"ilst")?;
     let covr_end = mp4_child(&mut r, ilst_end, b"covr")?;
-    // Its data boxes: a type (13 JPEG, 14 PNG), a locale, the picture; the
-    // first that can be shown (a BMP or GIF, or one too large, is passed).
-    loop {
+    // Its data boxes: a type (13 JPEG, 14 PNG), a locale, the picture.
+    for i in 0.. {
         let data_end = mp4_child(&mut r, covr_end, b"data")?;
         let size = data_end - r.stream_position().ok()?;
         if size > 8 {
             r.seek_relative(8).ok()?;
             if let Some(bytes) = ebml::read_bytes(&mut r, size - 8, MAX_BYTES)
-                && shown(&bytes)
+                && take(i, &bytes)
             {
                 return Some(bytes);
             }
         }
         r.seek(SeekFrom::Start(data_end)).ok()?;
     }
+    None
 }
 
 /// Whether `bytes` are a picture `decode` takes: JPEG or PNG.
@@ -273,6 +331,78 @@ fn matroska_cover(path: &Path) -> Option<Vec<u8>> {
     let (_, at, size) = found.first()?;
     r.seek(SeekFrom::Start(*at)).ok()?;
     attachment(&mut r, *size)
+}
+
+/// One picture attached to a Matroska file: by its name, else (no name, or
+/// none of that name) the `nth` image attachment.
+fn matroska_picture(path: &Path, which: &Which) -> Option<Vec<u8>> {
+    let mut r = BufReader::new(File::open(path).ok()?);
+    let found = ebml::top_level(&mut r, &[ATTACHMENTS])?;
+    let (_, at, size) = *found.first()?;
+    let mut find = |wanted: &dyn Fn(&str, &str, usize) -> bool| {
+        r.seek(SeekFrom::Start(at)).ok()?;
+        attached_file(&mut r, size, wanted)
+    };
+    let named = which
+        .name
+        .as_deref()
+        .and_then(|n| find(&|name: &str, _: &str, _: usize| name == n));
+    named.or_else(|| {
+        find(&|_: &str, mime: &str, images: usize| {
+            mime.starts_with("image/") && images == which.nth
+        })
+    })
+}
+
+/// The data of the first file among the Attachments element's files of
+/// `size` bytes that `wanted` takes, given its name, its MIME type and the
+/// number of image attachments before it. Only the data of a file taken
+/// is read (a file may carry many fonts), unless it comes before its name.
+fn attached_file(
+    r: &mut (impl Read + Seek),
+    size: u64,
+    wanted: &dyn Fn(&str, &str, usize) -> bool,
+) -> Option<Vec<u8>> {
+    let end = r.stream_position().ok()?.checked_add(size)?;
+    let mut images = 0;
+    while r.stream_position().ok()? < end {
+        let (id, size) = ebml::element(r)?;
+        let size = size?;
+        if id != ATTACHED_FILE {
+            r.seek_relative(size as i64).ok()?;
+            continue;
+        }
+        let file_end = r.stream_position().ok()?.checked_add(size)?;
+        let (mut name, mut mime, mut data) = (String::new(), String::new(), None);
+        while r.stream_position().ok()? < file_end {
+            let (id, size) = ebml::element(r)?;
+            let size = size?;
+            match id {
+                FILE_NAME => {
+                    name = String::from_utf8_lossy(&ebml::read_bytes(r, size, 4096)?).into()
+                }
+                FILE_MIME_TYPE => {
+                    mime = String::from_utf8_lossy(&ebml::read_bytes(r, size, 256)?).into();
+                }
+                FILE_DATA
+                    if (name.is_empty() && mime.is_empty()) || wanted(&name, &mime, images) =>
+                {
+                    data = ebml::read_bytes(r, size, MAX_BYTES);
+                    if data.is_none() {
+                        r.seek_relative(size as i64).ok()?;
+                    }
+                }
+                _ => r.seek_relative(size as i64).ok()?,
+            }
+        }
+        if wanted(&name, &mime, images) {
+            return data;
+        }
+        if mime.starts_with("image/") {
+            images += 1;
+        }
+    }
+    None
 }
 
 /// The cover among the Attachments element's files of `size` bytes: by
@@ -380,6 +510,21 @@ mod tests {
         let walked = dir.join("walked.mkv");
         std::fs::write(&walked, &file).unwrap();
         assert_eq!(matroska_cover(&walked), Some(picture.clone()));
+        // Each picture as mpv lists them: by name, else by place among the
+        // images (the text file not counted).
+        let which = |name: Option<&str>, nth| Which {
+            name: name.map(str::to_owned),
+            nth,
+        };
+        let pick = |w| matroska_picture(&walked, &w);
+        assert_eq!(
+            pick(which(Some("small_cover.png"), 1)),
+            Some(b"small".to_vec())
+        );
+        assert_eq!(pick(which(Some("cover.png"), 0)), Some(picture.clone()));
+        assert_eq!(pick(which(None, 1)), Some(picture.clone()));
+        assert_eq!(pick(which(Some("gone.png"), 0)), Some(b"small".to_vec()));
+        assert_eq!(pick(which(None, 2)), None);
 
         // Attachments after a cluster, found through the SeekHead.
         let cluster = el(&[0x1F, 0x43, 0xB6, 0x75], &[0; 20]);
@@ -469,6 +614,13 @@ mod tests {
                 c.source
             ),
             None => println!("no cover"),
+        }
+        // Its pictures by their place, as the information window asks.
+        for nth in 0..4 {
+            let which = Which { name: None, nth };
+            if let Some(c) = picture(Path::new(&sample), &which) {
+                println!("picture {nth}: {}x{} {}", c.size[0], c.size[1], c.extension);
+            }
         }
     }
 

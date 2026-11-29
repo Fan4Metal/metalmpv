@@ -39,6 +39,9 @@ pub struct InfoWindow {
     pub open: bool,
     /// The cover is shown big over everything.
     zoom: bool,
+    /// A picture of the tracks shown big as the cover is (its heading
+    /// clicked).
+    picture: Option<Picture>,
     /// When Copy all was last clicked.
     copied: Option<Instant>,
     /// The files whose chips were unfolded ("+3" or the subtitles' chip
@@ -48,6 +51,17 @@ pub struct InfoWindow {
     /// What is shown while two files are compared.
     view: View,
 }
+
+/// A picture of the file's tracks asked to be shown big: read from the
+/// file on a thread of its own, then its texture (`None`: it cannot be
+/// shown, not a JPEG or PNG, or not found).
+enum Picture {
+    Reading(std::sync::mpsc::Receiver<Option<Cover>>),
+    Read(Option<TextureHandle>),
+}
+
+/// A picture asked for by a click on its heading: the file and which.
+type PictureAsk = (std::path::PathBuf, crate::cover::Which);
 
 /// The window's view while two files are compared on the same frame.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -85,13 +99,15 @@ impl InfoWindow {
     pub fn toggle(&mut self) {
         self.open = !self.open;
         self.zoom = false;
+        self.picture = None;
     }
 
-    /// Close the big cover, else the window; whether there was anything to
-    /// close (`Esc`).
+    /// Close the big cover or picture, else the window; whether there was
+    /// anything to close (`Esc`).
     pub fn close(&mut self) -> bool {
-        if self.zoom {
+        if self.zoom || self.picture.is_some() {
             self.zoom = false;
+            self.picture = None;
         } else if self.open {
             self.open = false;
         } else {
@@ -116,8 +132,11 @@ impl InfoWindow {
     ) -> Vec<Cmd> {
         let mut out = Vec::new();
         if !self.open {
+            self.picture = None;
             return out;
         }
+        // A picture's heading clicked this frame.
+        let mut ask: Option<PictureAsk> = None;
         let state = subject.state;
         let screen = ctx.content_rect();
         let view = match compared {
@@ -178,7 +197,9 @@ impl InfoWindow {
                                 ui.add_space(8.0);
                                 egui::ScrollArea::vertical()
                                     .auto_shrink([false, false])
-                                    .show(ui, |ui| body(ui, b, &title, None, Of::B, &mut out));
+                                    .show(ui, |ui| {
+                                        body(ui, b, &title, None, Of::B, &mut out, &mut ask)
+                                    });
                             });
                             return;
                         }
@@ -198,19 +219,60 @@ impl InfoWindow {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        body(ui, subject, &title, cover.as_ref(), Of::A, &mut out)
+                        body(
+                            ui,
+                            subject,
+                            &title,
+                            cover.as_ref(),
+                            Of::A,
+                            &mut out,
+                            &mut ask,
+                        )
                     });
             });
         if !open {
             self.open = false;
         }
-        if self.zoom {
+        if let Some((path, which)) = ask {
+            self.zoom = false;
+            self.picture = Some(Picture::Reading(crate::cover::load_picture(
+                path, which, ctx,
+            )));
+        }
+        self.follow_picture(ctx);
+        if let Some(Picture::Read(texture)) = &self.picture {
+            let texture = texture.clone();
+            self.zoomed(ctx, texture.as_ref());
+        } else if self.zoom {
             match &cover {
-                Some(c) => self.zoomed(ctx, c.texture),
+                Some(c) => self.zoomed(ctx, Some(c.texture)),
                 None => self.zoom = false,
             }
         }
         out
+    }
+
+    /// The picture asked for, once read: its texture, as the cover's.
+    fn follow_picture(&mut self, ctx: &egui::Context) {
+        let Some(Picture::Reading(read)) = &self.picture else {
+            return;
+        };
+        let found = match read.try_recv() {
+            Ok(found) => found,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            // A panic on the thread (logged).
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        };
+        let texture = found.map(|cover| {
+            let options = egui::TextureOptions {
+                magnification: egui::TextureFilter::Linear,
+                minification: egui::TextureFilter::Linear,
+                wrap_mode: egui::TextureWrapMode::ClampToEdge,
+                mipmap_mode: Some(egui::TextureFilter::Linear),
+            };
+            ctx.load_texture("info_picture", cover.image, options)
+        });
+        self.picture = Some(Picture::Read(texture));
     }
 
     /// The cover and, beside it, the title, the artist and the album, then
@@ -472,9 +534,10 @@ impl InfoWindow {
             });
     }
 
-    /// The cover over the whole window, as big as it fits; a click or `Esc`
-    /// closes it.
-    fn zoomed(&mut self, ctx: &egui::Context, texture: &TextureHandle) {
+    /// The cover or a picture of the tracks over the whole window, as big
+    /// as it fits (`None`: a picture that cannot be shown, said so); a
+    /// click or `Esc` closes it.
+    fn zoomed(&mut self, ctx: &egui::Context, texture: Option<&TextureHandle>) {
         let screen = ctx.content_rect();
         egui::Area::new(egui::Id::new("cover_zoom"))
             .order(egui::Order::Foreground)
@@ -483,18 +546,36 @@ impl InfoWindow {
                 let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::CLICK);
                 ui.painter()
                     .rect_filled(rect, 0.0, Color32::from_black_alpha(220));
-                // Not past the picture's own size times two, nor the screen.
-                let natural = texture.size_vec2() / ui.ctx().pixels_per_point() * 2.0;
-                let room = (rect.size() - vec2(48.0, 48.0)).min(natural);
-                let size = fit(texture.size_vec2(), room);
-                ui.painter().image(
-                    texture.id(),
-                    Rect::from_center_size(rect.center(), size),
-                    Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                match texture {
+                    Some(texture) => {
+                        // Not past the picture's own size times two, nor
+                        // the screen.
+                        let natural = texture.size_vec2() / ui.ctx().pixels_per_point() * 2.0;
+                        let room = (rect.size() - vec2(48.0, 48.0)).min(natural);
+                        let size = fit(texture.size_vec2(), room);
+                        ui.painter().image(
+                            texture.id(),
+                            Rect::from_center_size(rect.center(), size),
+                            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    }
+                    None => {
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            tr!(
+                                "This picture cannot be shown",
+                                "Эту картинку не удалось показать"
+                            ),
+                            egui::FontId::proportional(15.0),
+                            style::TEXT_BRIGHT,
+                        );
+                    }
+                }
                 if response.clicked() {
                     self.zoom = false;
+                    self.picture = None;
                 }
             });
     }
@@ -538,6 +619,7 @@ fn body(
     cover: Option<&CoverView<'_>>,
     of: Of,
     out: &mut Vec<Cmd>,
+    ask: &mut Option<PictureAsk>,
 ) {
     let state = subject.state;
     let lang = lang();
@@ -676,7 +758,7 @@ fn body(
                         .color(style::text_weak()),
                 );
                 for (track, rows) in of_kind {
-                    track_entry(ui, track, rows, subject, labels);
+                    track_entry(ui, track, rows, subject, labels, ask);
                     ui.add_space(4.0);
                 }
             }
@@ -732,11 +814,31 @@ fn track_entry(
     rows: &[(String, String)],
     subject: &Subject,
     labels: f32,
+    ask: &mut Option<PictureAsk>,
 ) {
     let state = subject.state;
     let lang = lang();
     let id = ui.make_persistent_id(("track_rows", track.kind, track.id));
     let on_screen = track.kind == Kind::Video && track.selected && !track.albumart;
+    // A picture of a file on the computer: a click on its heading shows it
+    // big (the arrow still unfolds its rows).
+    let picture = state
+        .path
+        .as_deref()
+        .filter(|p| track.albumart && !crate::playlist::is_url(std::path::Path::new(p)))
+        .map(|path| {
+            let nth = state
+                .tracks
+                .iter()
+                .filter(|t| t.albumart)
+                .position(|t| t.id == track.id)
+                .unwrap_or(0);
+            let which = crate::cover::Which {
+                name: track.title.clone(),
+                nth,
+            };
+            (std::path::PathBuf::from(path), which)
+        });
     let mut fold = CollapsingState::load_with_default_open(ui.ctx(), id, on_screen);
     let header = ui.horizontal_top(|ui| {
         fold.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
@@ -748,7 +850,7 @@ fn track_entry(
         ui.vertical(|ui| {
             let n = track.number(&state.tracks);
             let heading = if track.albumart {
-                info::kind_in(lang, track.kind, true).to_owned()
+                info::cover_heading_in(lang, track, &state.tracks)
             } else {
                 format!("{n}. {}", track.name_in(lang, n))
             };
@@ -764,7 +866,9 @@ fn track_entry(
                         .wrap(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if let Some(desc) = &track.codec_desc {
+            if picture.is_some() {
+                response = response.on_hover_text(tr!("Show it big", "Показать крупно"));
+            } else if let Some(desc) = &track.codec_desc {
                 response = response.on_hover_text(desc);
             }
             let mut clicked = response.clicked();
@@ -784,7 +888,10 @@ fn track_entry(
         .inner
     });
     if header.inner {
-        fold.toggle(ui);
+        match picture {
+            Some(picture) => *ask = Some(picture),
+            None => fold.toggle(ui),
+        }
     }
     fold.show_body_unindented(ui, |ui| {
         ui.add_space(4.0);
