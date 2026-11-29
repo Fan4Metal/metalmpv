@@ -440,7 +440,7 @@ The keys below are the defaults; they can be changed in the settings (**Keyboard
 | `0` | Mini player over the other windows; again, the player's window returns |
 | `Ctrl+T` | Over the other windows: never, always, while playing (also in the settings and the context menu) |
 | `Ctrl+E` | Save the frame (into Pictures\MetalMPV unless another folder is chosen) |
-| `Ctrl+C`, `Ctrl+Insert` | Copy the frame to the clipboard as it is saved, without subtitles (also in the context menu); with text selected in the file information, the text is copied |
+| `Ctrl+C`, `Ctrl+Insert` | Copy the frame to the clipboard as shown (turned, with its aspect ratio), without subtitles (also in the context menu); with text selected in the file information, the text is copied |
 | `Ctrl+M` | Save a [video map](#video-map): frames of the whole file on one picture, also copied to the clipboard |
 | `Q` | Reset the picture's settings: colour, zoom, filters, turns (as **Reset all** on the panel's Video tab) |
 | `Ctrl+R` | Turn the picture 90° clockwise |

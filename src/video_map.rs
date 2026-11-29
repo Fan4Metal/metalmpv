@@ -434,7 +434,7 @@ struct Grabbed {
 }
 
 /// The picture's parameters that place a frame in its tile.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Params {
     /// The display size, before the turn.
     dw: u32,
@@ -689,7 +689,7 @@ fn grab(
 
 /// `screenshot-raw`'s answer (`w`, `h`, `stride`, `format`, `data`) as a
 /// picture, opaque, as mpv gave it.
-pub(crate) fn raw(shot: &Value) -> Option<RgbaImage> {
+fn raw(shot: &Value) -> Option<RgbaImage> {
     let int = |k: &str| shot.get(k)?.int().filter(|&v| v > 0);
     let (w, h, stride) = (int("w")? as u32, int("h")? as u32, int("stride")? as usize);
     let Some(Value::Bytes(data)) = shot.get("data") else {
@@ -713,6 +713,15 @@ pub(crate) fn raw(shot: &Value) -> Option<RgbaImage> {
     RgbaImage::from_raw(w, h, pixels)
 }
 
+/// `screenshot-raw`'s answer at the display size and turned as shown,
+/// as `p` says; as it came without `p`.
+pub(crate) fn as_shown(shot: &Value, p: Option<Params>) -> Option<RgbaImage> {
+    match p {
+        Some(p) => fitted(shot, p, p.shown()),
+        None => raw(shot),
+    }
+}
+
 /// `screenshot-raw`'s answer scaled to `tile` and turned as shown.
 pub(crate) fn fitted(shot: &Value, p: Params, tile: (u32, u32)) -> Option<RgbaImage> {
     let frame = raw(shot)?;
@@ -726,7 +735,11 @@ pub(crate) fn fitted(shot: &Value, p: Params, tile: (u32, u32)) -> Option<RgbaIm
     } else {
         tile
     };
-    let scaled = image::imageops::resize(&frame, tw, th, image::imageops::FilterType::Triangle);
+    let scaled = if (w, h) == (tw, th) {
+        frame
+    } else {
+        image::imageops::resize(&frame, tw, th, image::imageops::FilterType::Triangle)
+    };
     Some(match p.rotate {
         _ if turned_already => scaled,
         90 => image::imageops::rotate90(&scaled),
@@ -1254,6 +1267,40 @@ mod tests {
         // Turned clockwise: the top left corner goes to the top right.
         assert!(f.get_pixel(89, 0)[0] > 0);
         assert_eq!(f.get_pixel(0, 0)[0], 0);
+    }
+
+    /// A frame copied: at the display size, turned as shown, opaque.
+    #[test]
+    fn frames_as_shown() {
+        // 4×2 as decoded (BGR, mpv's default), the top left pixel red.
+        let mut data = vec![0u8; 4 * 2 * 4];
+        data[2] = 255;
+        let shot = Value::Map(vec![
+            ("w".into(), Value::Int(4)),
+            ("h".into(), Value::Int(2)),
+            ("stride".into(), Value::Int(4 * 4)),
+            ("format".into(), Value::Str("bgr0".into())),
+            ("data".into(), Value::Bytes(data)),
+        ]);
+        let plain = as_shown(&shot, None).unwrap();
+        assert_eq!(plain.dimensions(), (4, 2));
+        assert_eq!(*plain.get_pixel(0, 0), image::Rgba([255, 0, 0, 255]));
+        let turned = Params {
+            dw: 4,
+            dh: 2,
+            rotate: 270,
+        };
+        let f = as_shown(&shot, Some(turned)).unwrap();
+        assert_eq!(f.dimensions(), (2, 4));
+        // Turned anticlockwise: the top left corner goes to the bottom left.
+        assert_eq!(f.get_pixel(0, 3)[0], 255);
+        // Anamorphic: stretched to the display size.
+        let wide = Params {
+            dw: 8,
+            dh: 2,
+            rotate: 0,
+        };
+        assert_eq!(as_shown(&shot, Some(wide)).unwrap().dimensions(), (8, 2));
     }
 
     #[test]

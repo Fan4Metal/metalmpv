@@ -354,6 +354,10 @@ pub struct State {
     pub file_format: Option<String>,
     /// The decoded picture's format.
     pub video_params: Option<VideoParams>,
+    /// The display size and the turn of the same `video-params` (the
+    /// user's turn in it), for a frame from `screenshot-raw`, which mpv
+    /// gives unturned.
+    pub frame_geometry: Option<crate::video_map::Params>,
     /// Asked for while the information window is open
     /// ([`Player::ask_scan`]): the frame changes every moment.
     pub scan: Option<Scan>,
@@ -562,6 +566,7 @@ impl Default for State {
             file_size: None,
             file_format: None,
             video_params: None,
+            frame_geometry: None,
             scan: None,
             hdr10_plus: false,
             live: Live::default(),
@@ -617,7 +622,10 @@ impl State {
             Prop::FileFormat => {
                 self.file_format = value.string().filter(|s| !s.is_empty()).map(str::to_owned)
             }
-            Prop::VideoParams => self.video_params = VideoParams::from_value(value),
+            Prop::VideoParams => {
+                self.video_params = VideoParams::from_value(value);
+                self.frame_geometry = crate::video_map::Params::of(value);
+            }
             Prop::AudioDevices => self.audio_devices = audio::devices_from_value(value),
             Prop::LoopA => self.loop_a = value.double().filter(|t| t.is_finite()),
             Prop::LoopB => self.loop_b = value.double().filter(|t| t.is_finite()),
@@ -661,8 +669,9 @@ pub enum Happened {
     /// not; in the order asked.
     FrameSaved(Option<String>),
     /// The frame asked for by [`Player::copy_frame`]: `screenshot-raw`'s
-    /// answer (`w`, `h`, `stride`, `format`, `data`), or why not.
-    FrameShot(Result<Value, String>),
+    /// answer (`w`, `h`, `stride`, `format`, `data`) with the picture's
+    /// [`State::frame_geometry`] to turn it as shown, or why not.
+    FrameShot(Result<(Value, Option<crate::video_map::Params>), String>),
     /// [`Player::sub_step`] set the subtitle delay to this, or found no
     /// line there.
     SubStepped(Option<f64>),
@@ -1138,7 +1147,7 @@ impl Player {
                     error,
                     result,
                 } => out.push(Happened::FrameShot(match error {
-                    None => Ok(result),
+                    None => Ok((result, self.state.frame_geometry)),
                     Some(e) => Err(e),
                 })),
                 Event::CommandReply {
@@ -1585,8 +1594,9 @@ impl Player {
             .command(SCREENSHOT, &["screenshot-to-file", path.as_ref(), "video"]);
     }
 
-    /// Ask for the frame on screen as [`Player::save_frame`] writes it,
-    /// in RGBA bytes: it comes as [`Happened::FrameShot`].
+    /// Ask for the frame on screen as decoded (without subtitles, HDR
+    /// mapped as shown, but unturned), in RGBA bytes: it comes as
+    /// [`Happened::FrameShot`].
     pub fn copy_frame(&mut self) {
         self.mpv
             .command(SHOT_RAW, &["screenshot-raw", "video", "rgba"]);

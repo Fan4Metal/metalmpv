@@ -67,14 +67,15 @@ impl App {
     }
 
     /// mpv gave the frame asked for by [`Self::copy_frame`], or could not:
-    /// on the clipboard from a thread of its own (a 4K picture takes a
-    /// while there), which [`Self::follow_frame_copy`] waits for.
+    /// turned as shown and on the clipboard from a thread of its own (a 4K
+    /// picture takes a while there), which [`Self::follow_frame_copy`]
+    /// waits for.
     pub(super) fn frame_shot(
         &mut self,
         ctx: &egui::Context,
-        shot: Result<crate::mpv::Value, String>,
+        shot: Result<(crate::mpv::Value, Option<crate::video_map::Params>), String>,
     ) {
-        let shot = match shot {
+        let (shot, geometry) = match shot {
             Ok(shot) => shot,
             Err(e) => {
                 log::warn!("cannot copy the frame: {e}");
@@ -85,7 +86,7 @@ impl App {
         let (send, copied) = std::sync::mpsc::channel();
         let wake = ctx.clone();
         let started = crate::worker::spawn("frame copy", move || {
-            let image = crate::video_map::raw(&shot);
+            let image = crate::video_map::as_shown(&shot, geometry);
             if image.is_none() {
                 log::warn!("cannot copy the frame: screenshot-raw gave no picture");
             }
