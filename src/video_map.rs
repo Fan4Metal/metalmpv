@@ -1324,7 +1324,7 @@ mod tests {
     #[test]
     #[ignore]
     fn video_map_of_sample() {
-        let sample = std::env::var("METALMPV_SAMPLE").expect("METALMPV_SAMPLE is not set");
+        let sample = crate::samples::video();
         let input = PathBuf::from(sample);
         let output = std::env::var_os("METALMPV_MAP_OUT")
             .map(PathBuf::from)

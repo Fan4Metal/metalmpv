@@ -8,6 +8,8 @@ uv run build.py                  # closes a metalmpv.exe running from target\, f
 cargo build --release            # target\release\metalmpv.exe; build.rs copies libmpv-2.dll next to it
 cargo test                       # unit tests (no DLL needed)
 cargo test sys -- --ignored      # loads vendor\libmpv\libmpv-2.dll for real
+cargo test -- --ignored --test-threads=1   # all the tests that play files, on tests\samples (or METALMPV_SAMPLE, METALMPV_MP3)
+python tools/make_samples.py     # tests\samples again (ffmpeg on PATH); only to change them
 cargo clippy --all-targets       # must stay warning-free
 cargo fmt                        # default rustfmt (width 100)
 python tools/make_release.py     # libmpv, tests, release build, dist\MetalMPV_<ver>_Setup.exe (Inno Setup 6) and _portable.zip
@@ -20,6 +22,10 @@ METALMPV_HWDEC=nvdec             # force mpv's hwdec option (measurements)
 METALMPV_MPV="name=value;…"      # extra mpv options (measurements, diagnostics)
 METALMPV_RENDERER=gpu-next       # mpv's gpu-next renderer instead of gpu (libmpv of client API 2.7 and later)
 ```
+
+## Sample files
+
+The ignored tests that play files take `crate::samples::video()` (METALMPV_SAMPLE, else `tests\samples\sample.mkv`) and `samples::mp3()` (METALMPV_MP3, else `tests\samples\sample.mp3`), committed (about 0.9 MB) and made by `tools/make_samples.py` (ffmpeg 8 from gyan.dev; `+bitexact`, so the same ffmpeg makes the same bytes): a minute of SMPTE bars with a moving test picture in the middle third (still at the top and the bottom, where `clip_of_sample` looks for the subtitles burnt in), 320×240, 25 fps, a keyframe a second; Opus sound in Russian (the default), Ukrainian and English (`track_prefs`); Russian and English SRT subtitles; three chapters (`chapter_list`); a cover attached (`cover_of_sample`, `facts_of_sample`); a minute of a 32 kb/s MP3 tone (`an_mp3_download`). `type_icon`'s `preview_sheet` and `readme_image` are not tests but generators: they fail without their output paths (METALMPV_ICON_SHEET, METALMPV_TYPES_IMAGE). `end_of_the_data_stops_there` fails on this small file at its last step (Play where the data ran out: mpv's `eof-reached` goes off and on again before it is observed, so no second `NoData`).
 
 ## Trying a change
 

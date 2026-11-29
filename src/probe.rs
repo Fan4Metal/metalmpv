@@ -600,7 +600,7 @@ mod tests {
     #[test]
     #[ignore]
     fn facts_of_sample() {
-        let sample = std::env::var("METALMPV_SAMPLE").expect("METALMPV_SAMPLE is not set");
+        let sample = crate::samples::video();
         println!("{:#?}", read(Path::new(&sample)));
     }
 }

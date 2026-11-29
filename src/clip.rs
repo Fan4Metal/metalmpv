@@ -578,14 +578,13 @@ mod tests {
 
     /// A stretch encoded on a real file without a window, and subtitles
     /// burnt in: `cargo test clip_of_sample -- --ignored --nocapture` (a
-    /// video with sound in METALMPV_SAMPLE, or the default below; another
+    /// video with sound in METALMPV_SAMPLE, or the repository's sample; another
     /// stretch than 2–5 s in METALMPV_CLIP_FROM and _TO; METALMPV_NVENC=1
     /// encodes on the card too).
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video"]
     fn clip_of_sample() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test2.mp4".into());
+        let sample = crate::samples::video();
         let dir = std::env::temp_dir().join(format!("metalmpv_clip_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let at = |name: &str, or: f64| {

@@ -1907,12 +1907,11 @@ mod tests {
     /// The A-B repeat on a real file: mpv takes the points, playback goes
     /// back from B to A, and the points go with the next file:
     /// `cargo test ab_loop -- --ignored --nocapture` (a video of at least
-    /// 3 s in METALMPV_SAMPLE or the default below).
+    /// 3 s in METALMPV_SAMPLE or the repository's sample).
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video"]
     fn ab_loop_of_a_real_file() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let sample = crate::samples::video();
         let api = sys::api().unwrap();
         let mpv = Mpv::new(
             api,
@@ -1996,12 +1995,11 @@ mod tests {
     /// there, and Play goes on from where there was data:
     /// `cargo test end_of_the_data -- --ignored --nocapture` (a video of
     /// 60 s or more in METALMPV_SAMPLE, Matroska or an MP4 with its index
-    /// first, or the default below; its first third is played).
+    /// first, or the repository's sample; its first third is played).
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video"]
     fn end_of_the_data_stops_there() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let sample = crate::samples::video();
         let bytes = std::fs::read(&sample).unwrap();
         let dir = std::env::temp_dir().join("metalmpv_cut_test");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2121,9 +2119,7 @@ mod tests {
     #[test]
     #[ignore = "needs vendor/libmpv and an MP3"]
     fn an_mp3_download_stops_where_its_data_ends() {
-        let sample = std::env::var("METALMPV_MP3").unwrap_or_else(|_| {
-            "D:/Downloads/Amorphis - Borderland (2025)/01 The Circle.mp3".into()
-        });
+        let sample = crate::samples::mp3();
         let bytes = std::fs::read(&sample).unwrap();
         let dir = std::env::temp_dir().join("metalmpv_mp3_test");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2210,12 +2206,11 @@ mod tests {
     /// A list mpv opens itself (as one at an address would be) gives its
     /// entries to the app, and mpv keeps only the one it plays:
     /// `cargo test list_mpv_opens -- --ignored` (a video in METALMPV_SAMPLE
-    /// or the default below).
+    /// or the repository's sample).
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video"]
     fn list_mpv_opens_gives_its_entries() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let sample = crate::samples::video();
         let dir = std::env::temp_dir().join("metalmpv_list_test");
         std::fs::create_dir_all(&dir).unwrap();
         let list = dir.join("list.m3u");
@@ -2365,12 +2360,11 @@ mod tests {
 
     /// Plays a real file without a window and reads its tracks:
     /// `cargo test track_list -- --ignored` (vendor\libmpv and a video in
-    /// METALMPV_SAMPLE, or the default below).
+    /// METALMPV_SAMPLE, or the repository's sample).
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video"]
     fn track_list_of_a_real_file() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let sample = crate::samples::video();
         let api = sys::api().unwrap();
         let mut mpv = Mpv::new(
             api,
@@ -2409,16 +2403,13 @@ mod tests {
     /// The languages and the subtitles' mode choose a new file's tracks:
     /// `cargo test track_prefs -- --ignored --nocapture` (a film with
     /// Ukrainian and English sound and English subtitles in METALMPV_SAMPLE,
-    /// or the default below).
+    /// or the repository's sample).
     #[test]
     #[ignore = "needs vendor/libmpv and a film with several languages"]
     fn track_prefs_choose_the_tracks() {
-        // Highlander (TeamHD): sixteen Russian sound tracks, then two
-        // Ukrainian, two English; Russian and English subtitles.
-        let sample = std::env::var("METALMPV_SAMPLE").unwrap_or_else(|_| {
-            "D:/Films/Highlander.1986.REMASTERED.1080p.BluRay.16xRus.2xUkr.2xEng.TeamHD-Атлас31.mkv"
-                .into()
-        });
+        // The repository's sample: Russian (the default), Ukrainian and
+        // English sound; Russian and English subtitles.
+        let sample = crate::samples::video();
         let api = sys::api().unwrap();
         let mpv = Mpv::new(
             api,
@@ -2501,12 +2492,11 @@ mod tests {
 
     /// A track chosen in one file is not carried to the next:
     /// `cargo test tracks_start_afresh -- --ignored` (a video with sound in
-    /// METALMPV_SAMPLE, or the default below).
+    /// METALMPV_SAMPLE, or the repository's sample).
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video with sound"]
     fn tracks_start_afresh() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let sample = crate::samples::video();
         let api = sys::api().unwrap();
         let mpv = Mpv::new(
             api,
@@ -2618,8 +2608,7 @@ mod tests {
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video"]
     fn sub_step_of_mpv() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let sample = crate::samples::video();
         let srt = std::env::temp_dir().join(format!("metalmpv_step_{}.srt", std::process::id()));
         std::fs::write(
             &srt,
@@ -2715,8 +2704,7 @@ mod tests {
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video"]
     fn live_figures_of_a_real_file() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let sample = crate::samples::video();
         let api = sys::api().unwrap();
         let mut mpv = Mpv::new(
             api,
@@ -2773,8 +2761,7 @@ mod tests {
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video"]
     fn audio_settings_of_a_real_file() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let sample = crate::samples::video();
         let api = sys::api().unwrap();
         let mut mpv = Mpv::new(
             api,
@@ -2962,8 +2949,7 @@ mod tests {
     #[test]
     #[ignore = "needs vendor/libmpv, a sample video and a sound card"]
     fn channel_switch_timing() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let sample = crate::samples::video();
         let to = std::env::var("METALMPV_CHANNELS").unwrap_or_else(|_| "mono".into());
         let api = sys::api().unwrap();
         // The app's options (METALMPV_APP_OPTIONS=1), the picture to null.
@@ -3042,8 +3028,7 @@ mod tests {
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video"]
     fn panel_options_are_taken() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let sample = crate::samples::video();
         let api = sys::api().unwrap();
         let mut mpv = Mpv::new(
             api,
@@ -3259,8 +3244,7 @@ mod tests {
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video"]
     fn picture_adjustments_of_a_real_file() {
-        let sample = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let sample = crate::samples::video();
         let api = sys::api().unwrap();
         let mpv = Mpv::new(
             api,
@@ -3360,9 +3344,7 @@ mod tests {
     #[test]
     #[ignore = "needs vendor/libmpv and a sample video with chapters"]
     fn chapter_list_of_a_real_file() {
-        let Ok(sample) = std::env::var("METALMPV_SAMPLE") else {
-            panic!("METALMPV_SAMPLE is not set");
-        };
+        let sample = crate::samples::video();
         let api = sys::api().unwrap();
         let mut mpv = Mpv::new(
             api,

@@ -458,7 +458,7 @@ mod tests {
     #[test]
     #[ignore]
     fn cover_of_sample() {
-        let sample = std::env::var("METALMPV_SAMPLE").expect("METALMPV_SAMPLE is not set");
+        let sample = crate::samples::video();
         match find(Path::new(&sample)) {
             Some(c) => println!(
                 "{}x{} {} ({} bytes) {:?}",

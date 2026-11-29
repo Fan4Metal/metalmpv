@@ -600,8 +600,7 @@ mod tests {
     #[ignore = "needs vendor/libmpv and a sample video"]
     fn compare_sync_of_sample() {
         use crate::player::{Happened, Player, Seek};
-        let a_path = std::env::var("METALMPV_SAMPLE")
-            .unwrap_or_else(|_| "D:/Projects/video_converter/samples/test.mp4".into());
+        let a_path = crate::samples::video();
         let b_path = std::env::var("METALMPV_SAMPLE_B").unwrap_or_else(|_| a_path.clone());
         let offset: f64 = std::env::var("METALMPV_COMPARE_OFFSET")
             .ok()

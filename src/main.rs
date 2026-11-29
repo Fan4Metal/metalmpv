@@ -38,6 +38,8 @@ mod playlist;
 mod probe;
 mod quality;
 mod resume;
+#[cfg(test)]
+mod samples;
 mod session;
 mod settings;
 mod shared;

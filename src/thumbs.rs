@@ -441,7 +441,7 @@ mod tests {
     #[test]
     #[ignore]
     fn frames_of_sample() {
-        let sample = std::env::var("METALMPV_SAMPLE").expect("METALMPV_SAMPLE is not set");
+        let sample = crate::samples::video();
         let duration = duration_of(&sample);
         println!("duration {duration:.2} s");
         let ctx = egui::Context::default();
