@@ -740,8 +740,10 @@ fn data_end(
                 && seek.target > seek.from =>
         {
             let elapsed = now.saturating_duration_since(seek.at);
-            // Landed, and played on to the end of the data.
-            match early.filter(|t| *t >= seek.target) {
+            // Landed, and played on to the end of the data. A position at
+            // the target itself is the one `seek_to` set: mpv said none
+            // before it found no data there.
+            match early.filter(|t| *t > seek.target) {
                 Some(t) => Some(DataEnd::Played(t)),
                 None => {
                     let covered = elapsed.as_secs_f64() * speed.max(1.0);
@@ -1791,6 +1793,12 @@ mod tests {
         assert_eq!(
             after_seek(10.0, 90.0, 2000, 1.0, 92.0),
             Some(DataEnd::Played(92.0))
+        );
+        // No position from mpv after the seek: still the target, nothing
+        // played there.
+        assert_eq!(
+            after_seek(10.0, 70.0, 100, 1.0, 70.0),
+            Some(DataEnd::Seek(70.0))
         );
         // Long after the seek, or after one back: the position tells.
         assert_eq!(
