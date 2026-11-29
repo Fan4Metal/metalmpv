@@ -409,6 +409,7 @@ actions! {
     VideoPanel "video_panel" Files Cmd::ToggleVideoPanel, [Chord::key(Key::U), Chord::key(Key::F7)];
     Equalizer "equalizer" Files Cmd::ShowEqualizer, [];
     SaveFrame "save_frame" Files Cmd::SaveFrame, [Chord::ctrl(Key::E)];
+    CopyFrame "copy_frame" Files Cmd::CopyFrame, [Chord::ctrl(Key::C)];
     VideoMap "video_map" Files Cmd::SaveVideoMap, [Chord::ctrl(Key::M)];
     ShowFrames "show_frames" Files Cmd::ShowFrames, [];
     SaveCover "save_cover" Files Cmd::SaveCover, [];
@@ -644,6 +645,7 @@ impl Action {
             ),
             Action::Equalizer => tr!("Equalizer", "Эквалайзер"),
             Action::SaveFrame => tr!("Save the frame", "Сохранить кадр"),
+            Action::CopyFrame => tr!("Copy the frame", "Копировать кадр"),
             Action::VideoMap => tr!(
                 "Save a video map (frames on one picture)",
                 "Сохранить карту видео (кадры на одной картинке)"

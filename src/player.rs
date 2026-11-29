@@ -243,6 +243,8 @@ const SCREENSHOT: u64 = 103;
 /// The reply to [`Player::sub_step`]'s `sub-step`, and the delay it made.
 const SUB_STEP: u64 = 104;
 const SUB_DELAY: u64 = 105;
+/// The reply to [`Player::copy_frame`]'s `screenshot-raw`.
+const SHOT_RAW: u64 = 106;
 /// The figures of the playback, asked for while the information window is
 /// open ([`Player::ask_live`]): the replies' numbers from [`LIVE_FIRST`].
 const LIVE_FIRST: u64 = 110;
@@ -658,6 +660,9 @@ pub enum Happened {
     /// A frame asked for by [`Player::save_frame`] was written, or why
     /// not; in the order asked.
     FrameSaved(Option<String>),
+    /// The frame asked for by [`Player::copy_frame`]: `screenshot-raw`'s
+    /// answer (`w`, `h`, `stride`, `format`, `data`), or why not.
+    FrameShot(Result<Value, String>),
     /// [`Player::sub_step`] set the subtitle delay to this, or found no
     /// line there.
     SubStepped(Option<f64>),
@@ -1129,6 +1134,14 @@ impl Player {
                     ..
                 } => out.push(Happened::FrameSaved(error)),
                 Event::CommandReply {
+                    id: SHOT_RAW,
+                    error,
+                    result,
+                } => out.push(Happened::FrameShot(match error {
+                    None => Ok(result),
+                    Some(e) => Err(e),
+                })),
+                Event::CommandReply {
                     id: SUB_STEP,
                     error,
                     ..
@@ -1570,6 +1583,13 @@ impl Player {
         let path = path.to_string_lossy();
         self.mpv
             .command(SCREENSHOT, &["screenshot-to-file", path.as_ref(), "video"]);
+    }
+
+    /// Ask for the frame on screen as [`Player::save_frame`] writes it,
+    /// in RGBA bytes: it comes as [`Happened::FrameShot`].
+    pub fn copy_frame(&mut self) {
+        self.mpv
+            .command(SHOT_RAW, &["screenshot-raw", "video", "rgba"]);
     }
 
     /// Compressed sound to a receiver as it is, or decoded here.

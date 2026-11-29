@@ -45,6 +45,81 @@ impl App {
         self.frames_saving.push_back(path);
     }
 
+    /// Ask mpv for the frame on screen to put it on the clipboard: it comes
+    /// to [`Self::frame_shot`].
+    pub(super) fn copy_frame(&mut self, state: &State) {
+        if state.idle || self.player.is_none() {
+            return;
+        }
+        if video_size(state).is_none() {
+            self.osd.show_always(Osd::Text(
+                tr!(
+                    "[ No picture to copy ]",
+                    "[ Нет изображения для копирования ]"
+                )
+                .to_owned(),
+            ));
+            return;
+        }
+        if let Some(player) = &mut self.player {
+            player.copy_frame();
+        }
+    }
+
+    /// mpv gave the frame asked for by [`Self::copy_frame`], or could not:
+    /// on the clipboard from a thread of its own (a 4K picture takes a
+    /// while there), which [`Self::follow_frame_copy`] waits for.
+    pub(super) fn frame_shot(
+        &mut self,
+        ctx: &egui::Context,
+        shot: Result<crate::mpv::Value, String>,
+    ) {
+        let shot = match shot {
+            Ok(shot) => shot,
+            Err(e) => {
+                log::warn!("cannot copy the frame: {e}");
+                self.osd.show_always(Osd::Text(frame_not_copied()));
+                return;
+            }
+        };
+        let (send, copied) = std::sync::mpsc::channel();
+        let wake = ctx.clone();
+        let started = crate::worker::spawn("frame copy", move || {
+            let image = crate::video_map::raw(&shot);
+            if image.is_none() {
+                log::warn!("cannot copy the frame: screenshot-raw gave no picture");
+            }
+            let _ = send.send(image.is_some_and(|i| crate::video_map::copy(&i)));
+            wake.request_repaint();
+        });
+        match started {
+            Ok(_) => self.frame_copy = Some(copied),
+            Err(e) => {
+                log::warn!("cannot copy the frame: {e}");
+                self.osd.show_always(Osd::Text(frame_not_copied()));
+            }
+        }
+    }
+
+    /// Whether the frame went on the clipboard, once its thread is done.
+    pub(super) fn follow_frame_copy(&mut self) {
+        let Some(copied) = self.frame_copy.as_ref() else {
+            return;
+        };
+        let went = match copied.try_recv() {
+            Ok(went) => went,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            // A panic on the thread (logged).
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+        };
+        self.frame_copy = None;
+        self.osd.show_always(Osd::Text(if went {
+            tr!("[ Frame copied ]", "[ Кадр скопирован ]").to_owned()
+        } else {
+            frame_not_copied()
+        }));
+    }
+
     /// The start of a saved frame's or map's name: a channel's name (a
     /// stream's file is all "index"), else the file's; without the
     /// characters a file name cannot hold.
@@ -583,6 +658,15 @@ pub(super) fn folder_missing(dir: &Path) -> String {
         format!("[ The folder {} is not available ]", dir.display()),
         format!("[ Папка {} недоступна ]", dir.display())
     )
+}
+
+/// The OSD's line for a frame not put on the clipboard (why is logged).
+fn frame_not_copied() -> String {
+    tr!(
+        "[ Cannot copy the frame ]",
+        "[ Не удалось скопировать кадр ]"
+    )
+    .to_owned()
 }
 
 /// The OSD's line while a video map is made.

@@ -252,8 +252,9 @@ pub fn make(
     })
 }
 
-/// Put `image` on the clipboard; whether it went.
-fn copy(image: &RgbaImage) -> bool {
+/// Put `image` on the clipboard; whether it went. Slow for a big picture
+/// (arboard encodes a PNG beside the bitmap): not on the UI thread.
+pub(crate) fn copy(image: &RgbaImage) -> bool {
     let (w, h) = image.dimensions();
     let data = arboard::ImageData {
         width: w as usize,
@@ -263,7 +264,7 @@ fn copy(image: &RgbaImage) -> bool {
     match arboard::Clipboard::new().and_then(|mut c| c.set_image(data)) {
         Ok(()) => true,
         Err(e) => {
-            log::warn!("video map: the clipboard: {e}");
+            log::warn!("the clipboard: {e}");
             false
         }
     }
@@ -686,9 +687,9 @@ fn grab(
     })
 }
 
-/// `screenshot-raw`'s answer (`w`, `h`, `stride`, `format`, `data`) scaled
-/// to `tile` and turned as shown.
-pub(crate) fn fitted(shot: &Value, p: Params, tile: (u32, u32)) -> Option<RgbaImage> {
+/// `screenshot-raw`'s answer (`w`, `h`, `stride`, `format`, `data`) as a
+/// picture, opaque, as mpv gave it.
+pub(crate) fn raw(shot: &Value) -> Option<RgbaImage> {
     let int = |k: &str| shot.get(k)?.int().filter(|&v| v > 0);
     let (w, h, stride) = (int("w")? as u32, int("h")? as u32, int("stride")? as usize);
     let Some(Value::Bytes(data)) = shot.get("data") else {
@@ -709,7 +710,13 @@ pub(crate) fn fitted(shot: &Value, p: Params, tile: (u32, u32)) -> Option<RgbaIm
         }
         px[3] = 255;
     }
-    let frame = RgbaImage::from_raw(w, h, pixels)?;
+    RgbaImage::from_raw(w, h, pixels)
+}
+
+/// `screenshot-raw`'s answer scaled to `tile` and turned as shown.
+pub(crate) fn fitted(shot: &Value, p: Params, tile: (u32, u32)) -> Option<RgbaImage> {
+    let frame = raw(shot)?;
+    let (w, h) = frame.dimensions();
     // mpv gives the frame as decoded, before the turn; the tile is the
     // display size, so scaling to it also gives an anamorphic picture its
     // shape. Should mpv have turned it already, it is only scaled.

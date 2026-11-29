@@ -106,6 +106,9 @@ pub struct App {
     /// Frames asked for and not written yet, in order: their names are
     /// taken, and the OSD names each once written.
     frames_saving: std::collections::VecDeque<PathBuf>,
+    /// The thread putting the last frame copied on the clipboard: whether
+    /// it went.
+    frame_copy: Option<std::sync::mpsc::Receiver<bool>>,
     playlist: Playlist,
     about: AboutDialog,
     settings_dialog: SettingsDialog,
@@ -432,6 +435,7 @@ impl App {
             file_error: None,
             failed_in_row: 0,
             frames_saving: std::collections::VecDeque::new(),
+            frame_copy: None,
             playlist: Playlist::default(),
             about: AboutDialog::default(),
             info: InfoWindow::default(),
@@ -766,7 +770,7 @@ impl eframe::App for App {
     /// events keep a playlist going.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.updates.poll();
-        self.take_events();
+        self.take_events(ctx);
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         self.close_compare(frame);
         self.follow_compare(minimized);
@@ -784,6 +788,7 @@ impl eframe::App for App {
         self.follow_audio_device();
         self.follow_quality();
         self.follow_video_map();
+        self.follow_frame_copy();
         // eframe calls no `ui` for a minimised window: the thumbnail
         // buttons' commands run here, else they waited for the window.
         if minimized {
@@ -858,7 +863,16 @@ impl eframe::App for App {
             // Nor do Tab and the arrows move the focus to a widget this
             // frame: they are the player's keys (Tab the position).
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-            cmds.extend(input::keys(&ctx, &self.settings.keys));
+            // Ctrl+C over text selected (the information's values) copies
+            // the text, as egui does, not the frame.
+            let selected = ctx
+                .with_plugin(|s: &mut egui::text_selection::LabelSelectionState| s.has_selection())
+                .unwrap_or(false);
+            cmds.extend(
+                input::keys(&ctx, &self.settings.keys)
+                    .into_iter()
+                    .filter(|c| !(selected && *c == Cmd::CopyFrame)),
+            );
             if pasted {
                 cmds.push(Cmd::Paste);
             }

@@ -136,6 +136,9 @@ pub enum Cmd {
     ShowEqualizer,
     /// Save the frame on screen into Pictures\MetalMPV (`Ctrl+E`).
     SaveFrame,
+    /// Put the frame on screen on the clipboard, as `SaveFrame` saves it
+    /// (`Ctrl+C`, `Ctrl+Insert`).
+    CopyFrame,
     /// Save a video map of the file playing, its frames in a grid on one
     /// picture, into the frames' folder (`Ctrl+M`, `video_map.rs`).
     SaveVideoMap,
@@ -366,7 +369,10 @@ mod tests {
         assert_eq!(default_command(Key::C, none, false), Some(Cmd::Speed(1)));
         assert_eq!(default_command(Key::X, none, false), Some(Cmd::Speed(-1)));
         assert_eq!(default_command(Key::Z, none, false), Some(Cmd::Speed(0)));
-        assert_eq!(default_command(Key::C, Modifiers::COMMAND, false), None);
+        assert_eq!(
+            default_command(Key::C, Modifiers::COMMAND, false),
+            Some(Cmd::CopyFrame)
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ use super::*;
 impl App {
     /// Take what the player and other starts have to say; also called
     /// while the window is minimised, so a playlist goes on.
-    pub(super) fn take_events(&mut self) {
+    pub(super) fn take_events(&mut self, ctx: &egui::Context) {
         let received = crate::instance::take();
         if let Some(last) = received.last().map(|r| r.at) {
             let first = received[0].at;
@@ -113,6 +113,7 @@ impl App {
                 }
                 Happened::Restarted => self.compare_jumped(),
                 Happened::FrameSaved(error) => self.frame_saved(error),
+                Happened::FrameShot(shot) => self.frame_shot(ctx, shot),
                 // The names asked for would wait for good, and the next
                 // answers would be taken for them.
                 Happened::RepliesLost => self.frames_saving.clear(),

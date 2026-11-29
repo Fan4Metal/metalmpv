@@ -222,6 +222,7 @@ impl App {
             }
             Cmd::ShowEqualizer => self.video_panel.open_on(ui::picture::Tab::Sound),
             Cmd::SaveFrame => self.save_frame(&state),
+            Cmd::CopyFrame => self.copy_frame(&state),
             Cmd::SaveVideoMap => self.save_video_map(ctx, &state),
             Cmd::OpenRecent(i) => {
                 if let Some(path) = self.settings.recent.get(i).cloned() {

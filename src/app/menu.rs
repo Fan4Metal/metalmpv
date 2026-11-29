@@ -73,6 +73,11 @@ pub(super) fn context_menu(
         );
         item(
             ui,
+            tr!("Copy the frame", "Копировать кадр").into(),
+            Cmd::CopyFrame,
+        );
+        item(
+            ui,
             tr!("Save a video map", "Сохранить карту видео").into(),
             Cmd::SaveVideoMap,
         );
