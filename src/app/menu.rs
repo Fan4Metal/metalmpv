@@ -66,21 +66,7 @@ pub(super) fn context_menu(
         Cmd::ToggleVideoPanel,
     );
     if video_size(state).is_some() {
-        item(
-            ui,
-            tr!("Save the frame", "Сохранить кадр").into(),
-            Cmd::SaveFrame,
-        );
-        item(
-            ui,
-            tr!("Copy the frame", "Копировать кадр").into(),
-            Cmd::CopyFrame,
-        );
-        item(
-            ui,
-            tr!("Save a video map", "Сохранить карту видео").into(),
-            Cmd::SaveVideoMap,
-        );
+        frame_menu(ui, &mut menu_cmds);
     }
     ui.separator();
     let pause = if state.paused || state.idle {
@@ -103,47 +89,21 @@ pub(super) fn context_menu(
         Cmd::Prev,
     );
     item(ui, tr!("Next file", "Следующий файл").into(), Cmd::Next);
+    speed_menu(ui, state, &mut menu_cmds);
+    repeat_menu(ui, state, marks.repeat, &mut menu_cmds);
+    bookmarks_menu(ui, state, &marks.bookmarks, &mut menu_cmds);
     ui.separator();
     item(
         ui,
         tr!("Fullscreen", "Полный экран").into(),
         Cmd::ToggleFullscreen,
     );
-    if !marks.mini {
-        item(ui, tr!("Mini player", "Мини-плеер").into(), Cmd::ToggleMini);
-    }
-    interface_menu(ui, marks.interface, &mut menu_cmds);
+    view_menu(ui, playlist_visible, &marks, &mut menu_cmds);
     zoom_menu(ui, state, marks.fill, &mut menu_cmds);
-    compare_menu(ui, state, marks.compare, &mut menu_cmds);
-    on_top_menu(ui, marks.on_top, &mut menu_cmds);
     aspect_menu(ui, state, marks.aspect, &mut menu_cmds);
-    speed_menu(ui, state, &mut menu_cmds);
-    repeat_menu(ui, marks.repeat, &mut menu_cmds);
-    loop_menu(ui, state, &mut menu_cmds);
-    bookmarks_menu(ui, state, &marks.bookmarks, &mut menu_cmds);
-    let list = if playlist_visible {
-        tr!("Hide the playlist", "Скрыть плейлист")
-    } else {
-        tr!("Show the playlist", "Показать плейлист")
-    };
-    item(ui, list.into(), Cmd::TogglePlaylist);
-    let window = if marks.playlist_detached {
-        tr!("Playlist in the player's window", "Плейлист в окне плеера")
-    } else {
-        tr!(
-            "Playlist in a window of its own",
-            "Плейлист в отдельном окне"
-        )
-    };
-    item(ui, window.into(), Cmd::TogglePlaylistWindow);
-    let mute = if state.mute {
-        tr!("Sound on", "Включить звук")
-    } else {
-        tr!("Mute", "Без звука")
-    };
-    item(ui, mute.into(), Cmd::ToggleMute);
+    compare_menu(ui, state, marks.compare, &mut menu_cmds);
     ui.separator();
-    crate::ui::tracks::menus(ui, &state.tracks, &mut menu_cmds);
+    crate::ui::tracks::menus(ui, &state.tracks, state.mute, &mut menu_cmds);
     chapters_menu(ui, state, chapter_marks, &mut menu_cmds);
     ui.separator();
     item(ui, tr!("Settings…", "Настройки…").into(), Cmd::Settings);
@@ -302,9 +262,69 @@ pub(super) fn compare_menu(
     });
 }
 
-/// The interfaces, the current marked.
-pub(super) fn interface_menu(ui: &mut egui::Ui, current: Interface, out: &mut Vec<Cmd>) {
-    ui.menu_button(tr!("Interface", "Интерфейс"), |ui| {
+/// A submenu's command with its key; a click closes the menu.
+fn command(
+    ui: &mut egui::Ui,
+    text: impl Into<egui::WidgetText>,
+    enabled: bool,
+    cmd: Cmd,
+    out: &mut Vec<Cmd>,
+) {
+    let button = egui::Button::new(text).shortcut_text(keymap::shortcut(cmd));
+    if ui.add_enabled(enabled, button).clicked() {
+        out.push(cmd);
+        ui.close();
+    }
+}
+
+/// The frame on screen: saved, copied; and the video map.
+pub(super) fn frame_menu(ui: &mut egui::Ui, out: &mut Vec<Cmd>) {
+    ui.menu_button(tr!("Frame", "Кадр"), |ui| {
+        command(
+            ui,
+            tr!("Save the frame", "Сохранить кадр"),
+            true,
+            Cmd::SaveFrame,
+            out,
+        );
+        command(
+            ui,
+            tr!("Copy the frame", "Копировать кадр"),
+            true,
+            Cmd::CopyFrame,
+            out,
+        );
+        command(
+            ui,
+            tr!("Save a video map", "Сохранить карту видео"),
+            true,
+            Cmd::SaveVideoMap,
+            out,
+        );
+    });
+}
+
+/// The window: the mini player, the interfaces (the current marked),
+/// over the other windows (never, always, while playing), the playlist
+/// shown and where.
+pub(super) fn view_menu(
+    ui: &mut egui::Ui,
+    playlist_visible: bool,
+    marks: &Marks,
+    out: &mut Vec<Cmd>,
+) {
+    ui.menu_button(tr!("View", "Вид"), |ui| {
+        if !marks.mini {
+            command(
+                ui,
+                tr!("Mini player", "Мини-плеер"),
+                true,
+                Cmd::ToggleMini,
+                out,
+            );
+            ui.separator();
+        }
+        ui.weak(tr!("Interface", "Интерфейс"));
         for i in Interface::ALL {
             let key = if i == Interface::Bare {
                 keymap::shortcut(Cmd::ToggleInterface)
@@ -313,35 +333,55 @@ pub(super) fn interface_menu(ui: &mut egui::Ui, current: Interface, out: &mut Ve
             };
             let button = egui::Button::new(i.label())
                 .shortcut_text(key)
-                .selected(current == i);
+                .selected(marks.interface == i);
             if ui.add(button).clicked() {
                 out.push(Cmd::SetInterface(i));
                 ui.close();
             }
         }
-    });
-}
-
-/// Over the other windows: never, always, while playing; the current
-/// marked.
-pub(super) fn on_top_menu(ui: &mut egui::Ui, current: OnTop, out: &mut Vec<Cmd>) {
-    ui.menu_button(tr!("On top", "Поверх других окон"), |ui| {
+        key_line(ui, Cmd::CycleInterface);
+        ui.separator();
+        ui.weak(tr!("On top", "Поверх других окон"));
         for o in OnTop::ALL {
-            if ui.radio(current == o, o.label()).clicked() {
+            if ui.radio(marks.on_top == o, o.label()).clicked() {
                 out.push(Cmd::SetOnTop(o));
                 ui.close();
             }
         }
-        switches(ui, Cmd::CycleOnTop);
+        key_line(ui, Cmd::CycleOnTop);
+        ui.separator();
+        let list = if playlist_visible {
+            tr!("Hide the playlist", "Скрыть плейлист")
+        } else {
+            tr!("Show the playlist", "Показать плейлист")
+        };
+        command(ui, list, true, Cmd::TogglePlaylist, out);
+        let window = if marks.playlist_detached {
+            tr!("Playlist in the player's window", "Плейлист в окне плеера")
+        } else {
+            tr!(
+                "Playlist in a window of its own",
+                "Плейлист в отдельном окне"
+            )
+        };
+        command(ui, window, true, Cmd::TogglePlaylistWindow, out);
     });
 }
 
 /// The line under a submenu that names the key cycling through it, if
 /// it has one.
 pub(super) fn switches(ui: &mut egui::Ui, cmd: Cmd) {
+    if !keymap::shortcut(cmd).is_empty() {
+        ui.separator();
+        key_line(ui, cmd);
+    }
+}
+
+/// The line under a list that names the key cycling through it, if it
+/// has one.
+fn key_line(ui: &mut egui::Ui, cmd: Cmd) {
     let key = keymap::shortcut(cmd);
     if !key.is_empty() {
-        ui.separator();
         ui.weak(tr!(
             format!("{key} switches it"),
             format!("{key} переключает")
@@ -349,8 +389,10 @@ pub(super) fn switches(ui: &mut egui::Ui, cmd: Cmd) {
     }
 }
 
-/// Repeat off, the file or the list, the current marked.
-pub(super) fn repeat_menu(ui: &mut egui::Ui, current: Repeat, out: &mut Vec<Cmd>) {
+/// Repeat off, the file or the list, the current marked; under them the
+/// A-B repeat: its start and its end at the position now (the points set
+/// shown), off, the stretch saved.
+pub(super) fn repeat_menu(ui: &mut egui::Ui, state: &State, current: Repeat, out: &mut Vec<Cmd>) {
     ui.menu_button(tr!("Repeat", "Повтор"), |ui| {
         for r in Repeat::ALL {
             if ui.radio(current == r, r.label()).clicked() {
@@ -358,53 +400,28 @@ pub(super) fn repeat_menu(ui: &mut egui::Ui, current: Repeat, out: &mut Vec<Cmd>
                 ui.close();
             }
         }
-        switches(ui, Cmd::CycleRepeat);
-    });
-}
-
-/// The A-B repeat: its start and its end at the position now, off; the
-/// points set, if any.
-pub(super) fn loop_menu(ui: &mut egui::Ui, state: &State, out: &mut Vec<Cmd>) {
-    ui.menu_button(tr!("A-B repeat", "Повтор A-B"), |ui| {
+        key_line(ui, Cmd::CycleRepeat);
+        ui.separator();
+        ui.weak(tr!("A-B repeat", "Повтор A-B"));
         let lang = crate::i18n::lang();
-        let point = |t: Option<f64>| t.map(|t| crate::format::clock_tenths_in(lang, t));
-        let items = [
-            (
-                Cmd::LoopA,
-                tr!("Start here (A)", "Начало здесь (A)"),
-                !state.idle,
-                point(state.loop_a),
-            ),
-            (
-                Cmd::LoopB,
-                tr!("End here (B)", "Конец здесь (B)"),
-                !state.idle,
-                point(state.loop_b),
-            ),
-            (
-                Cmd::LoopClear,
-                tr!("Off", "Выключить"),
-                state.loop_a.is_some() || state.loop_b.is_some(),
-                None,
-            ),
-            (
-                Cmd::SaveClip,
-                tr!("Save the stretch…", "Сохранить фрагмент…"),
-                state.loop_a.is_some() && state.loop_b.is_some(),
-                None,
-            ),
-        ];
-        for (cmd, text, enabled, at) in items {
-            let text = match at {
-                Some(at) => format!("{text}: {at}"),
-                None => text.to_owned(),
-            };
-            let button = egui::Button::new(text).shortcut_text(keymap::shortcut(cmd));
-            if ui.add_enabled(enabled, button).clicked() {
-                out.push(cmd);
-                ui.close();
-            }
-        }
+        let point = |text: &str, t: Option<f64>| match t {
+            Some(t) => format!("{text}: {}", crate::format::clock_tenths_in(lang, t)),
+            None => text.to_owned(),
+        };
+        let a = point(tr!("Start here (A)", "Начало здесь (A)"), state.loop_a);
+        command(ui, a, !state.idle, Cmd::LoopA, out);
+        let b = point(tr!("End here (B)", "Конец здесь (B)"), state.loop_b);
+        command(ui, b, !state.idle, Cmd::LoopB, out);
+        let set = state.loop_a.is_some() || state.loop_b.is_some();
+        command(ui, tr!("Off", "Выключить"), set, Cmd::LoopClear, out);
+        let both = state.loop_a.is_some() && state.loop_b.is_some();
+        command(
+            ui,
+            tr!("Save the stretch…", "Сохранить фрагмент…"),
+            both,
+            Cmd::SaveClip,
+            out,
+        );
     });
 }
 

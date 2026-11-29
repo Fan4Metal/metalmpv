@@ -334,48 +334,59 @@ fn row(ui: &mut Ui, selected: bool, name: &str, badges: &[String], tip: Option<&
     }
 }
 
-/// The same lists as submenus of the picture's context menu.
-pub fn menus(ui: &mut Ui, all: &[Track], out: &mut Vec<Cmd>) {
+/// The same lists as submenus of the picture's context menu; the sound's
+/// with the mute (`mute`: on now) over its tracks.
+pub fn menus(ui: &mut Ui, all: &[Track], mute: bool, out: &mut Vec<Cmd>) {
     for (kind, title) in [
         (Kind::Audio, tr!("Audio", "Звук")),
         (Kind::Sub, tr!("Subtitles", "Субтитры")),
     ] {
         let list = tracks::of_kind(all, kind);
-        ui.add_enabled_ui(kind == Kind::Sub || !list.is_empty(), |ui| {
-            ui.menu_button(title, |ui| {
-                if kind == Kind::Sub {
-                    let off = tracks::selected(all, Kind::Sub).is_none();
-                    if ui.radio(off, tr!("Off", "Выключены")).clicked() {
-                        out.push(Cmd::SelectSub(None));
-                        ui.close();
-                    }
+        ui.menu_button(title, |ui| {
+            if kind == Kind::Audio {
+                let button = egui::Button::new(tr!("Mute", "Без звука"))
+                    .shortcut_text(crate::keymap::shortcut(Cmd::ToggleMute))
+                    .selected(mute);
+                if ui.add(button).clicked() {
+                    out.push(Cmd::ToggleMute);
+                    ui.close();
                 }
-                for (i, t) in list.iter().enumerate() {
-                    let details = t.details_in(lang());
-                    let mut text = format!("{}. {}", i + 1, t.name_in(lang(), i + 1));
-                    if !details.is_empty() {
-                        text = format!("{text}  ({details})");
-                    }
-                    if ui.radio(t.selected, text).clicked() {
-                        out.push(if kind == Kind::Audio {
-                            Cmd::SelectAudio(t.id)
-                        } else {
-                            Cmd::SelectSub(Some(t.id))
-                        });
-                        ui.close();
-                    }
-                }
-                if kind == Kind::Sub {
+                if !list.is_empty() {
                     ui.separator();
-                    if ui
-                        .button(tr!("Load from a file…", "Загрузить из файла…"))
-                        .clicked()
-                    {
-                        out.push(Cmd::LoadSubtitles);
-                        ui.close();
-                    }
                 }
-            });
+            }
+            if kind == Kind::Sub {
+                let off = tracks::selected(all, Kind::Sub).is_none();
+                if ui.radio(off, tr!("Off", "Выключены")).clicked() {
+                    out.push(Cmd::SelectSub(None));
+                    ui.close();
+                }
+            }
+            for (i, t) in list.iter().enumerate() {
+                let details = t.details_in(lang());
+                let mut text = format!("{}. {}", i + 1, t.name_in(lang(), i + 1));
+                if !details.is_empty() {
+                    text = format!("{text}  ({details})");
+                }
+                if ui.radio(t.selected, text).clicked() {
+                    out.push(if kind == Kind::Audio {
+                        Cmd::SelectAudio(t.id)
+                    } else {
+                        Cmd::SelectSub(Some(t.id))
+                    });
+                    ui.close();
+                }
+            }
+            if kind == Kind::Sub {
+                ui.separator();
+                if ui
+                    .button(tr!("Load from a file…", "Загрузить из файла…"))
+                    .clicked()
+                {
+                    out.push(Cmd::LoadSubtitles);
+                    ui.close();
+                }
+            }
         });
     }
 }
