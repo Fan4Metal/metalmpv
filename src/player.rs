@@ -707,6 +707,10 @@ const SEEK_EOF_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 /// missing data: a seek on keyframes may land a GOP past its target, and
 /// playing may reach a real end meanwhile.
 const END_SLACK: f64 = 15.0;
+/// Seconds before the end of the data played that Play goes back to: an
+/// exact seek to the end itself found it at once, and mpv's `eof-reached`
+/// went off and on again unseen, so the stop was not reported again.
+const REPLAY_BEFORE_DATA_END: f64 = 1.0;
 
 /// Whether an end of the file means its data ran out, and where.
 ///
@@ -837,7 +841,8 @@ pub struct Player {
     af_before: String,
     /// Stopped where the file's data ran out ([`Happened::NoData`]): Play
     /// goes on from here (the data there was played; the download may
-    /// have gone on meanwhile), not from the start.
+    /// have gone on meanwhile), not from the start. Played to the end of
+    /// the data, [`REPLAY_BEFORE_DATA_END`] before it.
     data_end_at: Option<f64>,
     /// Where the data ran out, kept when that end is taken as the file's
     /// (`forget_data_end`): the position remembered there, not the file
@@ -1027,11 +1032,16 @@ impl Player {
                                             s.duration
                                         );
                                         // Play goes on from where there was data.
-                                        self.data_end_at = match end {
+                                        self.ran_out_at = match end {
                                             DataEnd::Seek(_) => seek.map(|s| s.from),
                                             DataEnd::Played(t) => Some(t),
                                         };
-                                        self.ran_out_at = self.data_end_at;
+                                        self.data_end_at = match end {
+                                            DataEnd::Seek(_) => self.ran_out_at,
+                                            DataEnd::Played(t) => {
+                                                Some((t - REPLAY_BEFORE_DATA_END).max(0.0))
+                                            }
+                                        };
                                         out.push(Happened::NoData(end));
                                     }
                                     None => {
@@ -1339,7 +1349,14 @@ impl Player {
         }
         if self.state.eof {
             match self.data_end_at {
-                Some(t) => self.seek_to(t, Seek::Exact),
+                Some(t) => {
+                    self.seek_to(t, Seek::Exact);
+                    // Kept: should mpv be at the end again before it is
+                    // seen to leave it (no `eof-reached` change, no
+                    // `NoData`), Play comes here again, not to the start.
+                    // The next end or seek sets it anew.
+                    self.data_end_at = Some(t);
+                }
                 None => self.seek_to(0.0, Seek::Keyframe),
             }
             self.set_pause(false);
@@ -2106,9 +2123,15 @@ mod tests {
         };
         assert!((at - duration / 3.0).abs() < 5.0, "{at}");
         stays(&mut player);
-        // Play: no more data there, stopped again.
-        player.toggle_pause();
-        assert!(matches!(no_data(&mut player, 5.0), DataEnd::Played(t) if (t - at).abs() < 1.0));
+        // Play: the last second again, no more data, stopped again; and
+        // again, not from the start.
+        for _ in 0..2 {
+            player.toggle_pause();
+            assert!(
+                matches!(no_data(&mut player, 5.0), DataEnd::Played(t) if (t - at).abs() < 1.0)
+            );
+            stays(&mut player);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
