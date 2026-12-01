@@ -55,7 +55,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Globalization",            # GetUserDefaultUILanguage (i18n)
     "Win32_Graphics_Gdi",             # WNDCLASSW (instance.rs)
-    "Win32_Networking_WinHttp",       # the update check
+    "Win32_Networking_WinHttp",       # the update check and its download
+    "Win32_Security_Cryptography",    # BCrypt SHA-256: the downloaded installer checked
     "Win32_System_Console",           # AttachConsole for the command line modes
     "Win32_System_DataExchange",      # COPYDATASTRUCT (instance.rs)
     "Win32_System_LibraryLoader",     # LoadLibraryW for libmpv, GetModuleHandleW

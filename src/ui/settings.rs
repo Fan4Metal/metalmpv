@@ -2193,7 +2193,7 @@ fn check_date(unix_seconds: u64) -> Option<String> {
 }
 
 /// The outcome of the last check, if any.
-fn update_status(ui: &mut Ui, updates: &Updates) {
+fn update_status(ui: &mut Ui, updates: &mut Updates) {
     match &updates.status {
         Status::Unknown => {}
         Status::Checking => {
@@ -2208,9 +2208,9 @@ fn update_status(ui: &mut Ui, updates: &Updates) {
                 "Установлена последняя версия"
             ));
         }
-        Status::Newer(tag) => {
-            let version = version_of(tag);
-            let url = release_url(tag);
+        Status::Newer(release) => {
+            let version = version_of(&release.tag).to_owned();
+            let url = release_url(&release.tag);
             if ui
                 .link(tr!(
                     format!("Version {version} is available"),
@@ -2222,6 +2222,7 @@ fn update_status(ui: &mut Ui, updates: &Updates) {
             {
                 log::warn!("could not open {url}");
             }
+            super::update_actions(ui, updates, &version);
         }
         Status::Failed(e) => {
             ui.weak(tr!(

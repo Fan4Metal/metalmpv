@@ -280,6 +280,183 @@ fn https_request(
     }
 }
 
+/// HTTPS GET of `path` on `host` through WinHTTP, which brings the system's
+/// TLS and proxy settings (no HTTP crate) and follows redirects (a release
+/// file on github.com is served from another host); `headers` are extra
+/// request lines joined with `\r\n`. Returns the status code; the body,
+/// whatever the status, is handed to `body` piece by piece, and an error
+/// from `body` (a download cancelled) stops the transfer. Blocks for up to
+/// `timeout_ms` per step, so call it off the UI thread. The same function
+/// in every app of the family (metalamp's lyrics use it too).
+pub fn https_stream(
+    host: &str,
+    path: &str,
+    agent: &str,
+    headers: &str,
+    timeout_ms: i32,
+    mut body: impl FnMut(&[u8]) -> Result<(), String>,
+) -> Result<u32, String> {
+    use std::ffi::c_void;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Networking::WinHttp::*;
+
+    struct Handle(*mut c_void);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            unsafe { WinHttpCloseHandle(self.0) };
+        }
+    }
+    fn handle(h: *mut c_void) -> Result<Handle, String> {
+        if h.is_null() {
+            Err(winhttp_error())
+        } else {
+            Ok(Handle(h))
+        }
+    }
+    fn check(ok: windows_sys::core::BOOL) -> Result<(), String> {
+        if ok == 0 {
+            Err(winhttp_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    let (agent, host, path, headers) = (wide(agent), wide(host), wide(path), wide(headers));
+    let verb = wide("GET");
+    let t = timeout_ms;
+    // Declared in this order, the handles close request first.
+    unsafe {
+        let session = handle(WinHttpOpen(
+            agent.as_ptr(),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            null(),
+            null(),
+            0,
+        ))?;
+        check(WinHttpSetTimeouts(session.0, t, t, t, t))?;
+        let connection = handle(WinHttpConnect(
+            session.0,
+            host.as_ptr(),
+            INTERNET_DEFAULT_HTTPS_PORT,
+            0,
+        ))?;
+        let request = handle(WinHttpOpenRequest(
+            connection.0,
+            verb.as_ptr(),
+            path.as_ptr(),
+            null(),
+            null(),
+            null(),
+            WINHTTP_FLAG_SECURE,
+        ))?;
+        // Answers compressed, which WinHTTP unpacks itself (Windows 8.1
+        // and later; refused before, then asked plain): on metalamp's
+        // machine an answer of LRCLIB's of 47 KB stalled after 25 KB sent
+        // plain (HTTPS scanning on the way, it seems) until the timeout,
+        // and came whole at once compressed.
+        let unpack = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
+        WinHttpSetOption(
+            request.0,
+            WINHTTP_OPTION_DECOMPRESSION,
+            (&raw const unpack).cast(),
+            size_of::<u32>() as u32,
+        );
+        check(WinHttpSendRequest(
+            request.0,
+            headers.as_ptr(),
+            (headers.len() - 1) as u32,
+            null(),
+            0,
+            0,
+            0,
+        ))?;
+        check(WinHttpReceiveResponse(request.0, null_mut()))?;
+        let mut status = 0u32;
+        let mut len = size_of::<u32>() as u32;
+        check(WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            null(),
+            (&raw mut status).cast(),
+            &mut len,
+            null_mut(),
+        ))?;
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let mut read = 0u32;
+            check(WinHttpReadData(
+                request.0,
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                &mut read,
+            ))?;
+            if read == 0 {
+                break;
+            }
+            body(&buf[..read as usize])?;
+        }
+        Ok(status)
+    }
+}
+
+/// SHA-256 through the system's CNG (bcrypt.dll), fed piece by piece: the
+/// update's installer is checked against the digest GitHub gives for it.
+pub struct Sha256(windows_sys::Win32::Security::Cryptography::BCRYPT_HASH_HANDLE);
+
+impl Sha256 {
+    pub fn new() -> Result<Self, String> {
+        use windows_sys::Win32::Security::Cryptography::{
+            BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash,
+        };
+        let mut handle = std::ptr::null_mut();
+        // The hash object is allocated by CNG (no buffer given); the
+        // pseudo-handle of the algorithm needs no BCryptOpenAlgorithmProvider.
+        let status = unsafe {
+            BCryptCreateHash(
+                BCRYPT_SHA256_ALG_HANDLE,
+                &mut handle,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+                0,
+                0,
+            )
+        };
+        if status < 0 || handle.is_null() {
+            return Err(format!("BCryptCreateHash failed: {status:#x}"));
+        }
+        Ok(Self(handle))
+    }
+
+    pub fn update(&mut self, data: &[u8]) -> Result<(), String> {
+        use windows_sys::Win32::Security::Cryptography::BCryptHashData;
+        // In pieces that fit a u32, however large `data` is.
+        for piece in data.chunks(u32::MAX as usize) {
+            let status = unsafe { BCryptHashData(self.0, piece.as_ptr(), piece.len() as u32, 0) };
+            if status < 0 {
+                return Err(format!("BCryptHashData failed: {status:#x}"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<[u8; 32], String> {
+        use windows_sys::Win32::Security::Cryptography::BCryptFinishHash;
+        let mut digest = [0u8; 32];
+        let status = unsafe { BCryptFinishHash(self.0, digest.as_mut_ptr(), 32, 0) };
+        if status < 0 {
+            return Err(format!("BCryptFinishHash failed: {status:#x}"));
+        }
+        Ok(digest)
+    }
+}
+
+impl Drop for Sha256 {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::Security::Cryptography::BCryptDestroyHash(self.0) };
+    }
+}
+
 /// The last WinHTTP error in words; the system's message table lacks them.
 fn winhttp_error() -> String {
     let code = unsafe { windows_sys::Win32::Foundation::GetLastError() };
@@ -1579,5 +1756,23 @@ mod tests {
     fn pictures_dir_is_found() {
         let dir = super::pictures_dir().expect("the Pictures folder");
         assert!(dir.is_absolute(), "{}", dir.display());
+    }
+
+    #[test]
+    fn sha256_of_known_texts() {
+        let hex = |d: [u8; 32]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let empty = super::Sha256::new().unwrap().finish().unwrap();
+        assert_eq!(
+            hex(empty),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        // Fed in pieces, as a download is.
+        let mut hash = super::Sha256::new().unwrap();
+        hash.update(b"a").unwrap();
+        hash.update(b"bc").unwrap();
+        assert_eq!(
+            hex(hash.finish().unwrap()),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 }

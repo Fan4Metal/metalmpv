@@ -94,6 +94,9 @@ const POSITIONS_KEY: &str = "resume_positions";
 
 pub struct App {
     settings: Settings,
+    /// The quit under way is for the update's installer, started by
+    /// `on_exit` once the settings are saved.
+    installing_update: bool,
     player: Option<Player>,
     video: Option<Video>,
     /// Why there is no player or no picture (libmpv missing, …).
@@ -429,6 +432,7 @@ impl App {
         let shared = crate::shared::Shared::new(|s| settings.save(s), &positions);
         let mut app = Self {
             settings,
+            installing_update: false,
             player,
             video,
             engine_error,
@@ -770,6 +774,17 @@ impl eframe::App for App {
     /// events keep a playlist going.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.updates.poll();
+        if !self.installing_update && self.updates.take_install_request() {
+            // eframe saves, then `on_exit` starts the installer. A close
+            // acts in a frame that is painted: a minimised window is
+            // restored for it.
+            self.installing_update = true;
+            ctx.send_viewport_cmd_to(
+                egui::ViewportId::ROOT,
+                egui::ViewportCommand::Minimized(false),
+            );
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+        }
         self.take_events(ctx);
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         self.close_compare(frame);
@@ -897,7 +912,6 @@ impl eframe::App for App {
         }
         let icon = (!fullscreen && !mini && (interface.title_row() || self.title_strip))
             .then(|| ui::app_icon(&ctx, 16.0, &mut self.icon));
-        let newer = self.updates.newer().map(str::to_owned);
         if !fullscreen && !mini && interface != Interface::Bare {
             if let Some(icon) = icon.as_ref().filter(|_| interface.title_row()) {
                 egui::Panel::top("title")
@@ -906,7 +920,7 @@ impl eframe::App for App {
                     .show_separator_line(false)
                     .show(root_ui, |ui| {
                         if let Some(cmd) =
-                            ui::title::row(ui, &title, maximized, icon, newer.as_deref())
+                            ui::title::row(ui, &title, maximized, icon, &mut self.updates)
                         {
                             cmds.push(cmd);
                         }
@@ -960,7 +974,7 @@ impl eframe::App for App {
                         egui::vec2(ui.max_rect().width(), style::TITLE_HEIGHT),
                     );
                     if let Some(cmd) =
-                        ui::title::over(ui, rect, &title, maximized, icon, newer.as_deref())
+                        ui::title::over(ui, rect, &title, maximized, icon, &mut self.updates)
                     {
                         cmds.push(cmd);
                     }
@@ -1338,6 +1352,28 @@ impl eframe::App for App {
         }
         self.video = None;
         self.player = None;
+        // After eframe's save: the installer starts the program again
+        // (`/relaunch=1`, tools/setup.iss).
+        if self.installing_update
+            && let Err(e) = self.updates.launch_installer()
+        {
+            log::warn!("{e}");
+            crate::win::error_box(
+                crate::APP_NAME,
+                &tr!(
+                    format!(
+                        "The update could not be installed.
+
+{e}"
+                    ),
+                    format!(
+                        "Не удалось установить обновление.
+
+{e}"
+                    )
+                ),
+            );
+        }
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

@@ -184,8 +184,30 @@ fn main() -> eframe::Result {
                 win::attach_parent_console();
                 let _ = writeln!(
                     std::io::stdout(),
-                    "{APP_NAME} {VERSION}\n\nmetalmpv [FILE...]\nmetalmpv --compare A B [--offset SECONDS]   (B beside A on the same frame)\nmetalmpv --version | --help | --export-icon FILE.ico\nmetalmpv --map VIDEO... [-o FILE|FOLDER] [--grid 4x4] [--width 1536] [--png|--jpg] [--no-info]\n   (a video map: frames in a grid on one picture, beside the video unless -o says)\nmetalmpv --register | --unregister   (the file types, for the installer)"
+                    "{APP_NAME} {VERSION}\n\nmetalmpv [FILE...]\nmetalmpv --compare A B [--offset SECONDS]   (B beside A on the same frame)\nmetalmpv --version | --help | --export-icon FILE.ico\nmetalmpv --map VIDEO... [-o FILE|FOLDER] [--grid 4x4] [--width 1536] [--png|--jpg] [--no-info]\n   (a video map: frames in a grid on one picture, beside the video unless -o says)\nmetalmpv --register | --unregister   (the file types, for the installer)\nmetalmpv --updates on|off   (the update check at start-up, for the installer)"
                 );
+                return Ok(());
+            }
+            Some("--updates") => {
+                // The installer's task: the update check at start-up on or
+                // off, as the Updates page sets it (tools/setup.iss).
+                let on = match args.next().as_ref().and_then(|a| a.to_str()) {
+                    Some("on") => true,
+                    Some("off") => false,
+                    _ => {
+                        win::attach_parent_console();
+                        let _ = writeln!(std::io::stderr(), "--updates needs on or off");
+                        std::process::exit(2);
+                    }
+                };
+                let stored = settings::location()
+                    .file
+                    .as_deref()
+                    .map(|f| settings::store_check_updates(f, on));
+                if let Some(Err(e)) = stored {
+                    log::error!("--updates: {e}");
+                    std::process::exit(1);
+                }
                 return Ok(());
             }
             _ => {

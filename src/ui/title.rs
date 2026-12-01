@@ -10,14 +10,14 @@ use crate::input::Cmd;
 
 const BUTTON: f32 = 46.0;
 
-/// `update` is the tag of a newer release, shown as a button left of the
-/// window's buttons.
+/// A newer release in `updates` is shown as a button left of the window's
+/// buttons, with its menu.
 pub fn row(
     ui: &mut Ui,
     title: &str,
     maximized: bool,
     icon: &TextureHandle,
-    update: Option<&str>,
+    updates: &mut crate::update::Updates,
 ) -> Option<Cmd> {
     let rect = ui.max_rect();
     // First, under the buttons: what they leave drags the window.
@@ -92,7 +92,7 @@ pub fn row(
         }
     }
 
-    if let Some(tag) = update {
+    if updates.newer().is_some() {
         let r = Rect::from_min_max(
             pos2(right - 90.0, rect.top()),
             pos2(right - 4.0, rect.bottom()),
@@ -102,9 +102,7 @@ pub fn row(
                 .max_rect(r)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        if super::update_button(&mut child, tag).clicked() {
-            crate::win::shell_open(crate::update::release_url(tag));
-        }
+        super::update_button(&mut child, updates);
         right = child.min_rect().left() - 4.0;
     }
 
@@ -138,12 +136,12 @@ pub fn over(
     title: &str,
     maximized: bool,
     icon: &TextureHandle,
-    update: Option<&str>,
+    updates: &mut crate::update::Updates,
 ) -> Option<Cmd> {
     ui.painter()
         .rect_filled(rect, 0.0, style::title_bg().gamma_multiply_u8(235));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt("title_over"));
-    row(&mut child, title, maximized, icon, update)
+    row(&mut child, title, maximized, icon, updates)
 }
 
 /// The title row of the playlist's own window, frameless as the player's:
