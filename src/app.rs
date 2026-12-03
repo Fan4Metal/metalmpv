@@ -587,6 +587,7 @@ impl App {
             && !from_list
             && self.settings.fill_playlist
             && (!audio_only || playlist::is_audio(&target))
+            && playlist::disc_of(&target).is_none()
             && target.is_file();
         let list = if fill {
             playlist::folder_of(&target, audio_only)

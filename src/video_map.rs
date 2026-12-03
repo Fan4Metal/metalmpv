@@ -337,10 +337,14 @@ pub fn command_line(args: impl Iterator<Item = std::ffi::OsString>) -> i32 {
     }
     let mut code = 0;
     for input in inputs {
+        // A DVD's or Blu-ray's folder: the disc.
+        let input = match input.is_dir().then(|| crate::playlist::disc_in(&input)) {
+            Some(Some(disc)) => disc,
+            _ => input,
+        };
         let url = crate::playlist::is_url(&input);
-        let stem = input
-            .file_stem()
-            .map(|s| crate::clip::safe_name(&s.to_string_lossy()))
+        let stem = crate::playlist::file_stem(&input)
+            .map(|s| crate::clip::safe_name(&s))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "video".into());
         let output = match &out {
@@ -357,10 +361,7 @@ pub fn command_line(args: impl Iterator<Item = std::ffi::OsString>) -> i32 {
             ),
         };
         let request = Request {
-            title: input
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+            title: crate::playlist::file_title(&input),
             input: input.clone(),
             layout,
             output,

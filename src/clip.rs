@@ -423,9 +423,8 @@ fn aac_kbps(channels: Option<i64>) -> i64 {
 /// What Windows does not take in a name (an address's `?` or `:`) becomes
 /// `_`, and a long name is cut short.
 pub fn file_name(folder: &Path, input: &Path, from: f64, to: f64) -> PathBuf {
-    let stem = input
-        .file_stem()
-        .map(|s| safe_name(&s.to_string_lossy()))
+    let stem = crate::playlist::file_stem(input)
+        .map(|s| safe_name(&s))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "clip".into());
     let time = |t: f64| crate::format::time(Some(t), true).replace(':', "-");

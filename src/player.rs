@@ -2688,6 +2688,73 @@ mod tests {
     }
 
     /// A track chosen in one file is not carried to the next:
+    /// A DVD's or Blu-ray's folder in METALMPV_DISC plays as the disc
+    /// (`playlist::disc_in`; mpv's `dvd://`, `bluray://`): a picture, sound,
+    /// a duration, and a seek on keyframes lands.
+    /// `cargo test disc_folder_plays -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs vendor/libmpv and a DVD or Blu-ray folder in METALMPV_DISC"]
+    fn disc_folder_plays() {
+        let Ok(folder) = std::env::var("METALMPV_DISC") else {
+            eprintln!("METALMPV_DISC is not set");
+            return;
+        };
+        let disc = crate::playlist::disc_in(Path::new(&folder)).expect("a disc's folder");
+        eprintln!("{}: {}", crate::playlist::file_title(&disc), disc.display());
+        let mut player = Player::headless();
+        let wait = |player: &mut Player, until: &dyn Fn(&State) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while std::time::Instant::now() < deadline {
+                player.poll();
+                if until(&player.state) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            false
+        };
+        let started = std::time::Instant::now();
+        player.load(&disc, None, None);
+        let ready = |s: &State| {
+            s.duration.is_some_and(|d| d > 0.0)
+                && tracks::selected(&s.tracks, Kind::Video).is_some()
+                && s.time.is_some_and(|t| t > 0.0)
+        };
+        assert!(wait(&mut player, &ready), "the disc did not play");
+        let s = &player.state;
+        eprintln!(
+            "playing in {:?}: {:.0} s, {} chapters",
+            started.elapsed(),
+            s.duration.unwrap_or_default(),
+            s.chapters.len()
+        );
+        for t in &s.tracks {
+            eprintln!(
+                "{:?} {} [{}]",
+                t.kind,
+                t.name_in(crate::i18n::Lang::En, 1),
+                t.details_in(crate::i18n::Lang::En)
+            );
+        }
+        let target = s.duration.unwrap_or_default() / 2.0;
+        player.seek_to(target, Seek::Keyframe);
+        assert!(
+            wait(&mut player, &|s| s
+                .time
+                .is_some_and(|t| (t - target).abs() < 30.0)),
+            "the seek to {target:.0} s"
+        );
+        // Resumed where it was left.
+        let left = target / 2.0;
+        player.load(&disc, Some(left), None);
+        assert!(
+            wait(&mut player, &|s| !s.tracks.is_empty()
+                && s.time.is_some_and(|t| (t - left).abs() < 30.0)),
+            "the start at {left:.0} s: {:?}",
+            player.state.time
+        );
+    }
+
     /// Sound files of their own: a dubbing in `Rus Sound` named after the
     /// video loaded with it and played first, one loaded by hand, and one
     /// remembered by its file, chosen once the tracks are in.

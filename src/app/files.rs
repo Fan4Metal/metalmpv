@@ -122,17 +122,13 @@ impl App {
     }
 
     /// The start of a saved frame's or map's name: a channel's name (a
-    /// stream's file is all "index"), else the file's; without the
-    /// characters a file name cannot hold.
+    /// stream's file is all "index"), else the file's (a disc's folder's);
+    /// without the characters a file name cannot hold.
     pub(super) fn frame_stem(&self) -> String {
         let current = self.playlist.current_path();
         current
             .and_then(|p| self.playlist.channel(p)?.title.clone())
-            .or_else(|| {
-                current
-                    .and_then(Path::file_stem)
-                    .map(|s| s.to_string_lossy().into_owned())
-            })
+            .or_else(|| current.and_then(playlist::file_stem))
             .map(|s| s.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_"))
             .unwrap_or_else(|| "frame".into())
     }
@@ -184,12 +180,7 @@ impl App {
         }
         let current = self.playlist.current_path();
         let title = current
-            .and_then(|p| self.playlist.channel(p)?.title.clone())
-            .or_else(|| {
-                current
-                    .and_then(Path::file_name)
-                    .map(|n| n.to_string_lossy().into_owned())
-            })
+            .map(|p| self.playlist.title(p))
             .unwrap_or_else(|| input.to_string_lossy().into_owned());
         let layout = self.settings.video_map;
         // The picture as shown, and deinterlaced as it is.
@@ -288,7 +279,7 @@ impl App {
         self.playlist
             .current_path()
             .filter(|p| !playlist::is_url(p))
-            .and_then(Path::parent)
+            .and_then(playlist::folder_of_entry)
             .map(Path::to_path_buf)
     }
 
@@ -535,7 +526,12 @@ impl App {
                 })
                 .add_filter(
                     tr!("Media files and playlists", "Медиафайлы и плейлисты"),
-                    &[playlist::MEDIA_EXTENSIONS, playlist::PLAYLIST_EXTENSIONS].concat(),
+                    &[
+                        playlist::MEDIA_EXTENSIONS,
+                        playlist::PLAYLIST_EXTENSIONS,
+                        playlist::DISC_EXTENSIONS,
+                    ]
+                    .concat(),
                 )
                 .add_filter(tr!("All files", "Все файлы"), &["*"]);
             match dir {

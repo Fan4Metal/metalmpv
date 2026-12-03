@@ -548,12 +548,11 @@ impl App {
                     // A place in the column, not a widget: the gaps still
                     // move the window.
                     let (_, row) = ui.allocate_space(egui::vec2(width, RECENT_ROW));
-                    let name = path.file_name().map_or_else(
-                        || path.display().to_string(),
-                        |n| n.to_string_lossy().into_owned(),
-                    );
-                    let folder = path
-                        .parent()
+                    let name = playlist::file_title(path);
+                    // A disc's: the folder its own folder is in.
+                    let folder = playlist::folder_of_entry(path)
+                        .filter(|_| playlist::disc_of(path).is_some())
+                        .map_or(path.parent(), Path::parent)
                         .map(|p| p.display().to_string())
                         .unwrap_or_default();
                     // Laid out in the text colour: the hover only tints it.

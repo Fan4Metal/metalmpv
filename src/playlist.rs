@@ -470,8 +470,7 @@ impl Playlist {
     pub fn title(&self, path: &Path) -> String {
         self.channel(path)
             .and_then(|c| c.title.clone())
-            .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| file_title(path))
     }
 
     /// The file of the current entry, or the one playing that was taken
@@ -850,7 +849,90 @@ pub fn folder_of(file: &Path, audio_only: bool) -> Vec<PathBuf> {
     out
 }
 
-/// Folders replaced by their media files (sorted), files kept as they are.
+/// The files a DVD's and a Blu-ray's folder are played by, in the folder
+/// of the disc's own name: mpv takes `VIDEO_TS.IFO` for `dvd://` and
+/// `index.bdmv` for `bluray://` of the folder (its longest title).
+const DISCS: [(&str, &str, Disc); 2] = [
+    ("VIDEO_TS", "VIDEO_TS.IFO", Disc::Dvd),
+    ("BDMV", "index.bdmv", Disc::BluRay),
+];
+
+/// The extensions of [`DISCS`]' files, for the Open dialog.
+pub const DISC_EXTENSIONS: &[&str] = &["ifo", "bdmv"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Disc {
+    Dvd,
+    BluRay,
+}
+
+/// The file a DVD or Blu-ray in folder `dir` is played by: `dir` holds
+/// `VIDEO_TS` or `BDMV` (a copied disc, a drive's root), or is one.
+pub fn disc_in(dir: &Path) -> Option<PathBuf> {
+    DISCS.iter().find_map(|(folder, file, _)| {
+        let named = dir
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(folder));
+        [dir.join(folder).join(file), dir.join(file)]
+            .into_iter()
+            .take(if named { 2 } else { 1 })
+            .find(|f| f.is_file())
+    })
+}
+
+/// Whether `path` plays a disc (`…\VIDEO_TS\VIDEO_TS.IFO`,
+/// `…\BDMV\index.bdmv`): which, and the folder that holds it.
+pub fn disc_of(path: &Path) -> Option<(Disc, &Path)> {
+    let name = path.file_name()?.to_string_lossy();
+    let folder = path.parent()?;
+    let folder_name = folder.file_name()?.to_string_lossy();
+    DISCS.iter().find_map(|(f, file, disc)| {
+        (name.eq_ignore_ascii_case(file) && folder_name.eq_ignore_ascii_case(f))
+            .then(|| (*disc, folder.parent().unwrap_or(folder)))
+    })
+}
+
+/// The name a disc's entry is shown by: its folder's (`Film` for
+/// `Film\VIDEO_TS\VIDEO_TS.IFO`), or the kind and the drive for a drive's
+/// root (`DVD (E:)`).
+pub fn disc_name(path: &Path) -> Option<String> {
+    let (disc, root) = disc_of(path)?;
+    Some(match root.file_name() {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None => {
+            let kind = match disc {
+                Disc::Dvd => "DVD",
+                Disc::BluRay => "Blu-ray",
+            };
+            let drive = root.to_string_lossy();
+            format!("{kind} ({})", drive.trim_end_matches(['\\', '/']))
+        }
+    })
+}
+
+/// The name an entry is shown by without a list's: a disc's, else the
+/// file's name.
+pub fn file_title(path: &Path) -> String {
+    disc_name(path)
+        .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+/// The start of the name of what is saved of an entry (a frame, a map, a
+/// stretch): a disc's name, else the file's without its extension.
+pub fn file_stem(path: &Path) -> Option<String> {
+    disc_name(path).or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
+}
+
+/// The folder an entry lies in: a disc's, not its `VIDEO_TS` or `BDMV`.
+pub fn folder_of_entry(path: &Path) -> Option<&Path> {
+    disc_of(path)
+        .map(|(_, root)| root)
+        .or_else(|| path.parent())
+}
+
+/// Folders replaced by their media files (sorted), or by the file a
+/// DVD's or Blu-ray's folder plays by; files kept as they are.
 fn expand(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for path in paths {
@@ -858,7 +940,10 @@ fn expand(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         // nor does a media file (a list's entries on a share switched off
         // waited for the network each).
         if !is_url(&path) && !is_media(&path) && path.is_dir() {
-            out.extend(media_in(&path));
+            match disc_in(&path) {
+                Some(disc) => out.push(disc),
+                None => out.extend(media_in(&path)),
+            }
         } else {
             out.push(path);
         }
@@ -930,6 +1015,46 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disc_folders_play_as_discs() {
+        let dir = std::env::temp_dir().join(format!("metalmpv_discs_{}", std::process::id()));
+        let dvd = dir.join("Film");
+        let bd = dir.join("Other Film");
+        let ifo = dvd.join("VIDEO_TS").join("VIDEO_TS.IFO");
+        let bdmv = bd.join("BDMV").join("index.bdmv");
+        for file in [&ifo, &bdmv] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"").unwrap();
+        }
+        std::fs::write(dvd.join("VIDEO_TS").join("VTS_01_1.VOB"), b"").unwrap();
+        // The disc's folder, or its VIDEO_TS / BDMV.
+        assert_eq!(disc_in(&dvd), Some(ifo.clone()));
+        assert_eq!(disc_in(&dvd.join("VIDEO_TS")), Some(ifo.clone()));
+        assert_eq!(disc_in(&bd), Some(bdmv.clone()));
+        assert_eq!(disc_in(&bd.join("BDMV")), Some(bdmv.clone()));
+        assert_eq!(disc_in(&dir), None);
+        // Played as one entry, not its VOBs.
+        assert_eq!(
+            expand(vec![dvd.clone(), bd.join("BDMV")]),
+            vec![ifo.clone(), bdmv.clone()]
+        );
+        assert_eq!(disc_of(&ifo), Some((Disc::Dvd, dvd.as_path())));
+        assert_eq!(file_title(&ifo), "Film");
+        assert_eq!(file_title(&bdmv), "Other Film");
+        assert_eq!(file_stem(&bdmv).as_deref(), Some("Other Film"));
+        assert_eq!(folder_of_entry(&ifo), Some(dvd.as_path()));
+        std::fs::remove_dir_all(&dir).unwrap();
+        // A drive's root, without a name of its own.
+        let root = Path::new(r"E:\VIDEO_TS\VIDEO_TS.IFO");
+        assert_eq!(file_title(root), "DVD (E:)");
+        assert_eq!(file_title(Path::new(r"E:\BDMV\INDEX.BDMV")), "Blu-ray (E:)");
+        // Not a disc's: as it is.
+        let vob = Path::new(r"D:\Film\VIDEO_TS\VTS_01_1.VOB");
+        assert_eq!(disc_of(vob), None);
+        assert_eq!(file_title(vob), "VTS_01_1.VOB");
+        assert_eq!(folder_of_entry(vob), Some(Path::new(r"D:\Film\VIDEO_TS")));
+    }
 
     #[test]
     fn pasted_text() {
