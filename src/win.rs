@@ -692,6 +692,12 @@ pub fn is_minimised(hwnd: isize) -> bool {
     unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd as _) != 0 }
 }
 
+/// Hide the window (it keeps its OpenGL context).
+pub fn hide(hwnd: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+    unsafe { ShowWindow(hwnd as _, SW_HIDE) };
+}
+
 /// Restore a maximized window; the window's rectangle and the size of its
 /// client area, in pixels.
 pub fn restored_rects(hwnd: isize) -> Option<([i32; 4], [i32; 2])> {

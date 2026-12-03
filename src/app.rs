@@ -1332,6 +1332,12 @@ impl eframe::App for App {
     /// The render context goes first, while the OpenGL context lives, then
     /// the core.
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        // Gone from the screen at once: what follows takes a moment (the
+        // render context's end, 50–250 ms; a core held by a name's lookup,
+        // up to `CLOSE_WAIT`), the windows standing still meanwhile.
+        for hwnd in [self.playlist_hwnd, self.hwnd].into_iter().flatten() {
+            win::hide(hwnd);
+        }
         crate::instance::closing();
         // After the last save: the next start restores the list of the
         // window closed last, also of several copies.
