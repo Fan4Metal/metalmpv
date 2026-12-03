@@ -857,8 +857,48 @@ const DISCS: [(&str, &str, Disc); 2] = [
     ("BDMV", "index.bdmv", Disc::BluRay),
 ];
 
-/// The extensions of [`DISCS`]' files, for the Open dialog.
-pub const DISC_EXTENSIONS: &[&str] = &["ifo", "bdmv"];
+/// The extensions of [`DISCS`]' files and of disc images, for the Open
+/// dialog.
+pub const DISC_EXTENSIONS: &[&str] = &["ifo", "bdmv", "iso"];
+
+/// How much of an image's start is looked through for a disc's folder:
+/// a DVD's names lie within the first 600 KB.
+const IMAGE_PROBE: u64 = 4 << 20;
+
+/// Whether `path` is an image of a DVD or a Blu-ray (`.iso`), which mpv
+/// plays as the disc (it redirects to `dvd://`/`bluray://` and keeps the
+/// path). An image of something else mpv opens as an archive, a list of
+/// its files: a folder's images are listed only when they are a disc's.
+/// Reads the start of the file.
+pub fn disc_image(path: &Path) -> Option<Disc> {
+    let iso = path
+        .extension()
+        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("iso"));
+    if !iso || is_url(path) {
+        return None;
+    }
+    let mut start = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| {
+            std::io::Read::read_to_end(&mut std::io::Read::take(f, IMAGE_PROBE), &mut start)
+        })
+        .ok()?;
+    disc_in_image(&start)
+}
+
+/// The disc whose folder's name is in `start`, the start of an image: UDF's
+/// file identifiers (a length's byte, then 8- or 16-bit characters) or ISO
+/// 9660's names.
+fn disc_in_image(start: &[u8]) -> Option<Disc> {
+    let has = |mark: &[u8]| start.windows(mark.len()).any(|w| w == mark);
+    if has(b"\x08BDMV") || has(b"\x10\x00B\x00D\x00M\x00V") {
+        Some(Disc::BluRay)
+    } else if has(b"VIDEO_TS") {
+        Some(Disc::Dvd)
+    } else {
+        None
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disc {
@@ -951,7 +991,8 @@ fn expand(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     out
 }
 
-/// The media files directly in `dir`, in natural order.
+/// The media files directly in `dir`, DVD and Blu-ray images among them,
+/// in natural order.
 fn media_in(dir: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|entries| {
@@ -959,7 +1000,7 @@ fn media_in(dir: &Path) -> Vec<PathBuf> {
                 .filter_map(Result::ok)
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
                 .map(|e| e.path())
-                .filter(|p| is_media(p))
+                .filter(|p| is_media(p) || disc_image(p).is_some())
                 .collect()
         })
         .unwrap_or_default();
@@ -1044,6 +1085,36 @@ mod tests {
         assert_eq!(file_title(&bdmv), "Other Film");
         assert_eq!(file_stem(&bdmv).as_deref(), Some("Other Film"));
         assert_eq!(folder_of_entry(&ifo), Some(dvd.as_path()));
+        // Images: a DVD's and a Blu-ray's are listed with a folder's files,
+        // another (software) is not.
+        let images = dir.join("Images");
+        std::fs::create_dir_all(&images).unwrap();
+        let image = |name: &str, mark: &[u8]| {
+            let mut bytes = vec![0u8; 0x90000];
+            bytes[0x8001..0x8006].copy_from_slice(b"CD001");
+            bytes[0x818a0..0x818a0 + mark.len()].copy_from_slice(mark);
+            let path = images.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let dvd_iso = image("Disk 3.iso", b"\x08VIDEO_TS");
+        let bd_iso = image("Disk 10.ISO", b"\x10\x00B\x00D\x00M\x00V");
+        let setup = image("setup.iso", b"SETUP.EXE");
+        let film = images.join("Film.mkv");
+        std::fs::write(&film, b"").unwrap();
+        assert_eq!(disc_image(&dvd_iso), Some(Disc::Dvd));
+        assert_eq!(disc_image(&bd_iso), Some(Disc::BluRay));
+        assert_eq!(disc_image(&setup), None);
+        assert_eq!(disc_image(&film), None);
+        assert_eq!(
+            expand(vec![images.clone()]),
+            vec![dvd_iso.clone(), bd_iso.clone(), film.clone()]
+        );
+        assert_eq!(
+            folder_of(&dvd_iso, false),
+            vec![dvd_iso.clone(), bd_iso, film]
+        );
+        assert_eq!(file_title(&dvd_iso), "Disk 3.iso");
         std::fs::remove_dir_all(&dir).unwrap();
         // A drive's root, without a name of its own.
         let root = Path::new(r"E:\VIDEO_TS\VIDEO_TS.IFO");

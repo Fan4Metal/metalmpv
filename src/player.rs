@@ -2687,8 +2687,7 @@ mod tests {
         assert_eq!(sub, None);
     }
 
-    /// A track chosen in one file is not carried to the next:
-    /// A DVD's or Blu-ray's folder in METALMPV_DISC plays as the disc
+    /// A DVD's or Blu-ray's folder or image in METALMPV_DISC plays as the disc
     /// (`playlist::disc_in`; mpv's `dvd://`, `bluray://`): a picture, sound,
     /// a duration, and a seek on keyframes lands.
     /// `cargo test disc_folder_plays -- --ignored --nocapture`
@@ -2699,7 +2698,17 @@ mod tests {
             eprintln!("METALMPV_DISC is not set");
             return;
         };
-        let disc = crate::playlist::disc_in(Path::new(&folder)).expect("a disc's folder");
+        // A folder, or an image (`.iso`) mpv opens as the disc itself.
+        let folder = Path::new(&folder);
+        let disc = if folder.is_file() {
+            assert!(
+                crate::playlist::disc_image(folder).is_some(),
+                "a disc's image"
+            );
+            folder.to_path_buf()
+        } else {
+            crate::playlist::disc_in(folder).expect("a disc's folder")
+        };
         eprintln!("{}: {}", crate::playlist::file_title(&disc), disc.display());
         let mut player = Player::headless();
         let wait = |player: &mut Player, until: &dyn Fn(&State) -> bool| {
@@ -2860,6 +2869,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A track chosen in one file is not carried to the next:
     /// `cargo test tracks_start_afresh -- --ignored` (a video with sound in
     /// METALMPV_SAMPLE, or the repository's sample).
     #[test]
