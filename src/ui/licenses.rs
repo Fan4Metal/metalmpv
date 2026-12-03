@@ -4,13 +4,17 @@
 //! texts are embedded, so the exe carries them wherever it goes; the
 //! installer and the portable archive ship them as files too. Long lines
 //! are wrapped at words to the text's width beforehand ([`wrap`]): the
-//! lines are shown with `show_rows`, which wants rows of one height.
+//! lines are shown with `show_rows`, which wants rows of one height. A
+//! search over them (Ctrl+F) marks what it finds in the part shown and
+//! goes from one match to the next (Enter, F3) and back (with Shift); it
+//! looks within the wrapped lines, so words a wrap parts are not found.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
-use egui::{Color32, FontId, Key, Rect, RichText, Sense, pos2, vec2};
+use egui::{Color32, FontId, Key, Modifiers, Rect, RichText, Sense, pos2, vec2};
 
-use super::style;
+use super::{icons, style};
 
 const METALMPV: &str = include_str!("../../LICENSE");
 const THIRD_PARTY: &str = include_str!("../../THIRD_PARTY_LICENSES.md");
@@ -18,7 +22,7 @@ const GPL: &str = include_str!("../../licenses/GPL-3.0.txt");
 /// Written by tools/notices.py.
 pub const NOTICES: &str = include_str!("../../licenses/THIRD_PARTY_NOTICES.txt");
 
-/// The window's content size in points.
+/// The window's content size in points, cut to the program's window.
 const SIZE: egui::Vec2 = vec2(860.0, 540.0);
 /// The width of the list on the left.
 const LIST: f32 = 200.0;
@@ -56,15 +60,39 @@ impl Part {
 
 #[derive(Default)]
 pub struct LicensesView {
+    /// The part shown: the program's own licence by default.
     part: Part,
     /// The lines of the part shown, wrapped to `columns`.
     lines: Vec<Cow<'static, str>>,
     columns: usize,
+    /// The search field's text.
+    query: String,
+    /// Where `query` is in `lines`: the row and the bytes of it, in order.
+    found: Vec<(usize, Range<usize>)>,
+    /// The query `found` was made for; `None` once the lines change.
+    found_for: Option<String>,
+    /// The match shown, an index into `found`.
+    current: usize,
+    /// Scroll the match shown into sight in the next frame.
+    reveal: bool,
+    /// The rows `show_rows` drew in the last frame.
+    shown: Range<usize>,
+    /// Put the focus on the search field (Ctrl+F).
+    focus: bool,
 }
 
 impl LicensesView {
-    /// Draw the window; whether it is to close (the cross, Esc, a click
-    /// outside).
+    /// Opened on the others' licences: libmpv's first, the one the program
+    /// is distributed under.
+    pub fn third_party() -> LicensesView {
+        LicensesView {
+            part: Part::Libmpv,
+            ..Default::default()
+        }
+    }
+
+    /// Draws the window; whether it is to close (the cross, Esc on an empty
+    /// search, a click outside).
     pub fn show(&mut self, ctx: &egui::Context) -> bool {
         let modal = egui::Modal::new(egui::Id::new("licenses")).show(ctx, |ui| {
             let size = super::modal_size(ctx, SIZE, 24.0);
@@ -86,13 +114,14 @@ impl LicensesView {
                 {
                     self.part = part;
                     self.lines.clear();
+                    self.shown = 0..0;
                 }
             }
             list_ui.add_space(12.0);
             list_ui.label(
                 RichText::new(tr!(
-                    "MetalMPV is distributed together with libmpv under the GNU GPL v3, without any warranty. Its own code is under the MIT License.",
-                    "MetalMPV распространяется вместе с libmpv на условиях GNU GPL v3, без каких-либо гарантий. Его собственный код — под лицензией MIT."
+                    "MetalMPV is distributed together with libmpv under the GNU GPL v3, without any warranty. Its own code is under the MIT License; the libraries compiled into it and the fonts of its interface keep their own licences, reproduced here.",
+                    "MetalMPV распространяется вместе с libmpv на условиях GNU GPL v3, без каких-либо гарантий. Его собственный код — под лицензией MIT; библиотеки, вошедшие в него, и шрифты интерфейса сохраняют свои лицензии, приведённые здесь."
                 ))
                 .size(12.0)
                 .color(style::text_weak()),
@@ -100,7 +129,8 @@ impl LicensesView {
 
             let text = Rect::from_min_max(pos2(list.right() + 12.0, rect.top() + 28.0), rect.max);
             let cross = Rect::from_min_size(pos2(rect.right() - 24.0, rect.top()), vec2(24.0, 24.0));
-            let closed = super::close_cross(&mut ui.new_child(egui::UiBuilder::new().max_rect(cross)));
+            let closed =
+                super::close_cross(&mut ui.new_child(egui::UiBuilder::new().max_rect(cross)));
             ui.painter().rect_filled(text, 4.0, Color32::from_black_alpha(60));
             let inner = text.shrink(6.0);
             // As many characters as fit beside the scroll bar.
@@ -112,22 +142,78 @@ impl LicensesView {
                 self.columns = columns;
                 self.split();
             }
+            let bar = Rect::from_min_max(
+                pos2(text.left(), rect.top()),
+                pos2(cross.left() - 8.0, text.top() - 4.0),
+            );
+            self.search_bar(&mut ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(bar)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            ));
+
             let mut text_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-            egui::ScrollArea::vertical()
+            let mut scroll = egui::ScrollArea::vertical()
                 .id_salt(("licenses_text", self.part as u8))
-                .auto_shrink([false, false])
-                .show_rows(&mut text_ui, ROW, self.lines.len(), |ui, rows| {
-                    for line in &self.lines[rows] {
+                .auto_shrink([false, false]);
+            if std::mem::take(&mut self.reveal)
+                && let Some((row, _)) = self.found.get(self.current)
+            {
+                // Into the middle, unless it is in sight already (the rows
+                // drawn take one more at either end).
+                let (row, shown) = (*row, &self.shown);
+                if !(row > shown.start && row + 2 < shown.end) {
+                    let h = ROW + text_ui.spacing().item_spacing.y;
+                    let y = row as f32 * h - (inner.height() - h) / 2.0;
+                    scroll = scroll.vertical_scroll_offset(y.max(0.0));
+                }
+            }
+            let plain = egui::TextFormat::simple(font.clone(), style::text());
+            // The match shown in the selection's colours, the others on a
+            // paler ground.
+            let selection = ui.visuals().selection;
+            let mut shown = 0..0;
+            scroll.show_rows(&mut text_ui, ROW, self.lines.len(), |ui, rows| {
+                shown = rows.clone();
+                for row in rows {
+                    let line = self.lines[row].as_ref();
+                    let first = self.found.partition_point(|(r, _)| *r < row);
+                    let last = self.found.partition_point(|(r, _)| *r <= row);
+                    if first == last {
                         ui.add(
                             egui::Label::new(
-                                RichText::new(line.as_ref())
-                                    .font(font.clone())
-                                    .color(style::text()),
+                                RichText::new(line).font(font.clone()).color(style::text()),
                             )
                             .extend(),
                         );
+                        continue;
                     }
-                });
+                    let mut job = egui::text::LayoutJob::default();
+                    let mut at = 0;
+                    for k in first..last {
+                        let range = self.found[k].1.clone();
+                        job.append(&line[at..range.start], 0.0, plain.clone());
+                        let (color, background) = if k == self.current {
+                            (selection.stroke.color, selection.bg_fill)
+                        } else {
+                            (style::text(), selection.bg_fill.gamma_multiply(0.45))
+                        };
+                        at = range.end;
+                        job.append(
+                            &line[range],
+                            0.0,
+                            egui::TextFormat {
+                                color,
+                                background,
+                                ..plain.clone()
+                            },
+                        );
+                    }
+                    job.append(&line[at..], 0.0, plain.clone());
+                    ui.add(egui::Label::new(job).extend());
+                }
+            });
+            self.shown = shown;
             closed
         });
         modal.inner || modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape))
@@ -143,7 +229,147 @@ impl LicensesView {
                 wrap(line.trim_end_matches('\r'), self.columns, &mut self.lines);
             }
         }
+        self.found_for = None;
     }
+
+    /// The search field, the count of matches and the arrows between them,
+    /// in `ui`'s row; Ctrl+F and F3 for the whole window.
+    fn search_bar(&mut self, ui: &mut egui::Ui) {
+        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            self.focus = true;
+        }
+        // Shift+F3 first: F3 without modifiers takes it with Shift too.
+        if ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F3)) {
+            self.step(true);
+        } else if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F3)) {
+            self.step(false);
+        }
+
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let weak = style::text_weak();
+        let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+        icons::search(ui.painter(), r.center(), 5.5, weak);
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut self.query)
+                .hint_text(tr!("Search", "Поиск"))
+                .desired_width(260.0)
+                .id(egui::Id::new("licenses_search")),
+        );
+        if std::mem::take(&mut self.focus) {
+            resp.request_focus();
+        }
+        // The field lets the focus go at Enter (with Shift too) and Esc
+        // before it is drawn. Enter goes to the next match and keeps the
+        // field; Esc clears it, and closes the window once it is empty.
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let escape =
+            (resp.has_focus() || resp.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape));
+        if enter {
+            let back = ui.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Enter);
+                i.modifiers.shift
+            });
+            self.step(back);
+            resp.request_focus();
+        }
+        if escape && !self.query.is_empty() {
+            ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+            self.query.clear();
+            resp.surrender_focus();
+        }
+        if !self.query.is_empty()
+            && super::tool(
+                ui,
+                tr!("Clear the search", "Очистить поиск"),
+                true,
+                |p, o, c| icons::close(p, o, 4.0, c),
+            )
+            .clicked()
+        {
+            self.query.clear();
+        }
+        if self.found_for.as_deref() != Some(self.query.as_str()) {
+            self.search();
+        }
+        if self.query.trim().is_empty() {
+            return;
+        }
+        let any = !self.found.is_empty();
+        let tip = tr!(
+            "The previous match (Shift+Enter, Shift+F3)",
+            "Предыдущее совпадение (Shift+Enter, Shift+F3)"
+        );
+        if super::tool(ui, tip, any, |p, o, c| icons::arrow(p, o, 6.0, c, true)).clicked() {
+            self.step(true);
+        }
+        let tip = tr!(
+            "The next match (Enter, F3)",
+            "Следующее совпадение (Enter, F3)"
+        );
+        if super::tool(ui, tip, any, |p, o, c| icons::arrow(p, o, 6.0, c, false)).clicked() {
+            self.step(false);
+        }
+        let count = if any {
+            format!("{} / {}", self.current + 1, self.found.len())
+        } else {
+            tr!("Not found", "Не найдено").to_owned()
+        };
+        ui.label(RichText::new(count).size(12.0).color(weak));
+    }
+
+    /// `found` for `query` in the lines shown; the match shown is the first
+    /// from the rows in sight on.
+    fn search(&mut self) {
+        self.found.clear();
+        if !self.query.trim().is_empty() {
+            let query: Vec<char> = self.query.chars().collect();
+            for (row, line) in self.lines.iter().enumerate() {
+                self.found
+                    .extend(matches(line, &query).into_iter().map(|r| (row, r)));
+            }
+        }
+        self.current = self
+            .found
+            .iter()
+            .position(|(row, _)| *row >= self.shown.start)
+            .unwrap_or(0);
+        self.reveal = !self.found.is_empty();
+        self.found_for = Some(self.query.clone());
+    }
+
+    /// To the next match, or back to the one before; round from the end.
+    fn step(&mut self, back: bool) {
+        let n = self.found.len();
+        if n == 0 {
+            return;
+        }
+        self.current = if back {
+            (self.current + n - 1) % n
+        } else {
+            (self.current + 1) % n
+        };
+        self.reveal = true;
+    }
+}
+
+/// Where `query` is in `line`, case ignored: the bytes of `line`, without
+/// overlaps.
+fn matches(line: &str, query: &[char]) -> Vec<Range<usize>> {
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let mut found = Vec::new();
+    let mut i = 0;
+    while !query.is_empty() && i + query.len() <= chars.len() {
+        let piece = &chars[i..i + query.len()];
+        if piece.iter().zip(query).all(|(&(_, c), &q)| same(c, q)) {
+            let end = chars.get(i + query.len()).map_or(line.len(), |&(b, _)| b);
+            found.push(chars[i].0..end);
+            i += query.len();
+        } else {
+            i += 1;
+        }
+    }
+    found
 }
 
 /// `line` in pieces of at most `columns` characters, broken after spaces
@@ -255,6 +481,56 @@ mod tests {
             }
         }
         assert!(all.iter().all(|l| l.chars().count() <= 80));
+    }
+
+    #[test]
+    fn search_ignores_case() {
+        let q = |s: &str| s.chars().collect::<Vec<_>>();
+        assert_eq!(
+            matches("MIT or mit, Mitten", &q("mit")),
+            [0..3, 7..10, 12..15]
+        );
+        assert_eq!(matches("aaaa", &q("aa")), [0..2, 2..4]);
+        assert_eq!(matches("Лицензия MIT", &q("лиц")), vec![0..6]);
+        assert_eq!(matches("Ёж", &q("ёЖ")), vec![0..4]);
+        assert!(matches("abc", &q("abcd")).is_empty());
+        assert!(matches("abc", &[]).is_empty());
+    }
+
+    #[test]
+    fn search_finds_and_steps() {
+        let mut view = LicensesView {
+            part: Part::Crates,
+            columns: 80,
+            query: "apache".into(),
+            ..Default::default()
+        };
+        view.split();
+        view.search();
+        let n = view.found.len();
+        assert!(n > 10);
+        assert_eq!(view.current, 0);
+        assert!(view.reveal);
+        view.step(true);
+        assert_eq!(view.current, n - 1);
+        view.step(false);
+        assert_eq!(view.current, 0);
+        // A wider window wraps the lines anew: the search is made again.
+        view.columns = 100;
+        view.split();
+        assert!(view.found_for.is_none());
+    }
+
+    #[test]
+    fn third_party_opens_on_libmpv() {
+        let mut view = LicensesView::third_party();
+        view.columns = 80;
+        view.split();
+        assert!(
+            view.lines
+                .iter()
+                .any(|l| l.contains("GNU GENERAL PUBLIC LICENSE"))
+        );
     }
 
     #[test]

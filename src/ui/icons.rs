@@ -474,6 +474,18 @@ pub fn search(p: &Painter, o: Pos2, s: f32, c: Color32) {
     p.line_segment([o + vec2(0.25, 0.25) * s, o + vec2(0.95, 0.95) * s], stroke);
 }
 
+/// An arrow up or down: the previous or the next match (the catalogue's
+/// `Icon::Up`/`Icon::Down`, on its 14-point grid).
+pub fn arrow(p: &Painter, o: Pos2, s: f32, c: Color32, up: bool) {
+    let k = s / 7.0;
+    let d = if up { 1.0 } else { -1.0 };
+    let stroke = Stroke::new(1.3 * k, c);
+    let at = |x: f32, y: f32| o + vec2(x, y * d) * k;
+    round_line(p, vec![at(0.0, 5.7), at(0.0, -6.0)], stroke);
+    let head = [at(-4.5, -1.2), at(0.0, -6.0), at(4.5, -1.2)];
+    round_line(p, rounded(&head, &[0.0, 1.5, 0.0]), stroke);
+}
+
 /// Three sliders with their knobs: the picture's and the sound's settings.
 pub fn sliders(p: &Painter, o: Pos2, s: f32, c: Color32) {
     let stroke = Stroke::new(1.4, c);
