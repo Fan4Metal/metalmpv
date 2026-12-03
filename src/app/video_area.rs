@@ -371,10 +371,11 @@ impl App {
         state: &State,
     ) -> Option<Cmd> {
         let failed = self.engine_error.is_some() || (state.idle && self.file_error.is_some());
-        if state.idle && !failed {
+        let connecting = matches!(state.opening, Some(crate::player::Opening::Stream { .. }));
+        if state.idle && !failed && !connecting {
             return self.start_screen(ui, rect);
         }
-        if !failed && self.audio_cover(ui, rect, state) {
+        if !failed && !connecting && self.audio_cover(ui, rect, state) {
             return None;
         }
         let size = start_icon_size(rect);
@@ -397,6 +398,15 @@ impl App {
                     format!("Не удалось воспроизвести файл: {e}")
                 ),
                 style::ERROR,
+            )
+        } else if connecting {
+            let title = self.title(state);
+            (
+                tr!(
+                    format!("Connecting to {title}…"),
+                    format!("Подключение к «{title}»…")
+                ),
+                style::text(),
             )
         } else {
             // An audio file: its title.

@@ -164,11 +164,7 @@ impl App {
     pub(super) fn close_compare(&mut self, frame: &eframe::Frame) {
         for mut c in self.compare_closing.drain(..) {
             c.video.free(frame.gl().map(|gl| &**gl));
-            let player = c.player;
-            let spawned = crate::worker::spawn("compare end", move || drop(player));
-            if let Err(e) = spawned {
-                log::warn!("cannot end B's core on a thread: {e}");
-            }
+            c.player.close();
         }
     }
 
@@ -208,7 +204,7 @@ impl App {
                     format!("Cannot compare: {e}"),
                     format!("Не удалось сравнить: {e}")
                 )));
-                let _ = crate::worker::spawn("compare end", move || drop(player));
+                player.close();
                 return;
             }
         };
@@ -263,13 +259,13 @@ impl App {
 
     /// B's events, what it is given of A's picture, and B kept on A's
     /// frame; every frame, also while minimised.
-    pub(super) fn follow_compare(&mut self, minimized: bool) {
+    pub(super) fn follow_compare(&mut self, ctx: &egui::Context, minimized: bool) {
         let Some(c) = &mut self.compare else {
             return;
         };
         let now = Instant::now();
         let mut failed = None;
-        for event in c.player.poll() {
+        for event in c.player.poll_ui(ctx) {
             match event {
                 Happened::FileLoaded => {
                     c.loaded = true;

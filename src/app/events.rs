@@ -35,7 +35,7 @@ impl App {
             self.last_received = Some(last);
         }
         let events = match &mut self.player {
-            Some(player) => player.poll(),
+            Some(player) => player.poll_ui(ctx),
             None => return,
         };
         for event in events {
@@ -92,9 +92,10 @@ impl App {
                     }
                 }
                 Happened::Failed(e) => {
-                    let name = self.playlist.current_path().and_then(Path::file_name);
-                    let name = name
-                        .map(|n| n.to_string_lossy().into_owned())
+                    let name = self
+                        .playlist
+                        .current_path()
+                        .map(|path| self.playlist.title(path))
                         .unwrap_or_default();
                     log::warn!("cannot play {name}: {e}");
                     self.osd.show_always(Osd::Text(tr!(

@@ -330,17 +330,19 @@ const LIST_SCHEMES: &[&str] = &[
     "srt", "rist", "udp", "mms", "mmsh", "mmst", "ftp",
 ];
 
+/// An address using one of the network stream protocols.
+pub fn is_stream_url(path: &Path) -> bool {
+    path.to_string_lossy()
+        .split_once("://")
+        .is_some_and(|(scheme, _)| LIST_SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme)))
+}
+
 /// Whether an entry of a list may be played: an address of a stream's
 /// scheme, or a path of a list on this computer (a list from an address
 /// names none: mpv's own rule, and a share would be asked for the user's
 /// sign-in).
 pub fn safe_entry(entry: &Path, remote_list: bool) -> bool {
-    if !is_url(entry) {
-        return !remote_list;
-    }
-    let text = entry.to_string_lossy();
-    text.split_once("://")
-        .is_some_and(|(scheme, _)| LIST_SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme)))
+    is_stream_url(entry) || (!remote_list && !is_url(entry))
 }
 
 /// Whether `path` has one of [`MEDIA_EXTENSIONS`].

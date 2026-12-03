@@ -788,7 +788,7 @@ impl eframe::App for App {
         self.take_events(ctx);
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         self.close_compare(frame);
-        self.follow_compare(minimized);
+        self.follow_compare(ctx, minimized);
         self.take_hooked();
         if let Some(answer) = self.dialogs.take() {
             self.answer(answer);
@@ -1344,14 +1344,25 @@ impl eframe::App for App {
         }
         self.thumbs = None;
         self.end_compare();
+        // The cores end on threads of their own (`Player::close`: a stream
+        // stopped while opening holds one for its name's lookup), waited
+        // for a moment, so as not to be cut off by the process's end.
+        let deadline = std::time::Instant::now() + crate::player::CLOSE_WAIT;
+        let mut closing = Vec::new();
         for mut c in self.compare_closing.drain(..) {
             c.video.free(gl);
+            closing.push(c.player.close());
         }
         if let Some(video) = &mut self.video {
             video.free(gl);
         }
         self.video = None;
-        self.player = None;
+        if let Some(player) = self.player.take() {
+            closing.push(player.close());
+        }
+        if !closing.iter().all(|c| c.wait_until(deadline)) {
+            log::warn!("an mpv core did not end in {:?}", crate::player::CLOSE_WAIT);
+        }
         // After eframe's save: the installer starts the program again
         // (`/relaunch=1`, tools/setup.iss).
         if self.installing_update

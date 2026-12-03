@@ -306,9 +306,30 @@ fn scan_of(value: &Value) -> Option<Scan> {
     })
 }
 
+/// A file asked for that has not loaded or failed yet. An address of a
+/// stream (`playlist::is_stream_url`) has until `deadline` to load: the
+/// whole opening, the name's lookup included, up to `FILE_LOADED`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Opening {
+    File,
+    Stream { deadline: std::time::Instant },
+}
+
+/// How long an address may take to open. The whole opening, not only the
+/// connection: an HLS stream reads each variant's playlist in turn, an MP4
+/// over a slow link with its index at the end reads both ends. Stop ends
+/// the wait sooner.
+const STREAM_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How long the window, closing, waits for the cores to end
+/// ([`Player::close`]).
+pub const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// What the interface shows of the playback.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
+    /// From `load` to the file loaded, failed or stopped.
+    pub opening: Option<Opening>,
     pub paused: bool,
     /// Position in seconds, `None` without a file.
     pub time: Option<f64>,
@@ -541,6 +562,7 @@ pub enum Scan {
 impl Default for State {
     fn default() -> Self {
         Self {
+            opening: None,
             paused: false,
             time: None,
             duration: None,
@@ -794,6 +816,21 @@ impl Seek {
     }
 }
 
+/// A core ending on its thread ([`Player::close`]).
+pub struct Closing(Option<std::sync::mpsc::Receiver<()>>);
+
+impl Closing {
+    /// Wait until the core has ended or `deadline` has passed: whether it
+    /// ended.
+    pub fn wait_until(&self, deadline: std::time::Instant) -> bool {
+        let Some(ended) = &self.0 else {
+            return true;
+        };
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        ended.recv_timeout(left).is_ok()
+    }
+}
+
 pub struct Player {
     mpv: Mpv,
     pub state: State,
@@ -801,10 +838,6 @@ pub struct Player {
     scan_asked: Option<std::time::Instant>,
     /// When the playback's figures were last asked for.
     live_asked: Option<std::time::Instant>,
-    /// A file was asked for and has not loaded or failed yet: the end of
-    /// the one before, reported late, is not this one's (it would skip
-    /// the file just chosen).
-    loading: bool,
     /// `loadfile`s not answered yet: an error ending a file meanwhile is
     /// the one's before (it failed as another was chosen), not the file
     /// chosen.
@@ -872,7 +905,6 @@ impl Player {
             state: State::default(),
             scan_asked: None,
             live_asked: None,
-            loading: false,
             loads_unanswered: 0,
             entry: None,
             stopped: false,
@@ -933,7 +965,6 @@ impl Player {
             state: State::default(),
             scan_asked: None,
             live_asked: None,
-            loading: false,
             loads_unanswered: 0,
             entry: None,
             stopped: false,
@@ -949,6 +980,40 @@ impl Player {
             ran_out_at: None,
             af: String::new(),
             af_before: String::new(),
+        }
+    }
+
+    /// [`Player::poll`] for the window: it is woken at the opening's
+    /// deadline even when mpv says nothing until then.
+    pub fn poll_ui(&mut self, ctx: &egui::Context) -> Vec<Happened> {
+        let events = self.poll();
+        if let Some(Opening::Stream { deadline }) = self.state.opening {
+            ctx.request_repaint_after(
+                deadline.saturating_duration_since(std::time::Instant::now()),
+            );
+        }
+        events
+    }
+
+    /// End the core on a thread of its own, its render context freed
+    /// before: `mpv_terminate_destroy` waits for a name's lookup still
+    /// running inside mpv (a stream stopped while opening), which cannot be
+    /// cancelled. The window closing waits for it, up to [`CLOSE_WAIT`]
+    /// (`Closing::wait_until`): the process's end would cut a core off
+    /// midway (the sound device, the decoders' threads).
+    pub fn close(self) -> Closing {
+        let (done, ended) = std::sync::mpsc::channel();
+        let spawned = crate::worker::spawn("player shutdown", move || {
+            drop(self);
+            let _ = done.send(());
+        });
+        match spawned {
+            Ok(_) => Closing(Some(ended)),
+            // The thread did not start: the core ended here, with it.
+            Err(e) => {
+                log::warn!("cannot end the player on a thread: {e}");
+                Closing(None)
+            }
         }
     }
 
@@ -995,7 +1060,7 @@ impl Player {
                 Event::Property { id, value } => {
                     if let Some(prop) = Prop::of(id) {
                         // The file before's, or an answer asked for it.
-                        if self.loading && matches!(prop, Prop::Width | Prop::Height) {
+                        if self.loading() && matches!(prop, Prop::Width | Prop::Height) {
                             continue;
                         }
                         let was_eof = self.state.eof;
@@ -1004,7 +1069,7 @@ impl Player {
                             self.follow_hdr_target();
                         }
                         if prop == Prop::EofReached && self.state.eof && !was_eof {
-                            if self.loading || self.stopped {
+                            if self.loading() || self.stopped {
                                 log::debug!("end of the file before the one loading: ignored");
                                 self.state.eof = false;
                             } else {
@@ -1056,8 +1121,10 @@ impl Player {
                         }
                     }
                 }
+                // A late success must not clear a replacement stream's deadline.
+                Event::FileLoaded if self.stopped || self.loads_unanswered > 0 => {}
                 Event::FileLoaded => {
-                    self.loading = false;
+                    self.state.opening = None;
                     self.state.scan = None;
                     self.state.hdr10_plus = false;
                     self.scan_asked = None;
@@ -1092,7 +1159,7 @@ impl Player {
                     error,
                     ..
                 } => {
-                    self.loading = false;
+                    self.state.opening = None;
                     out.push(Happened::Failed(
                         error.unwrap_or_else(|| "unknown error".into()),
                     ));
@@ -1136,8 +1203,8 @@ impl Player {
                     // nor a start.
                     log::warn!("mpv loadfile failed: {e}");
                     self.loads_unanswered = self.loads_unanswered.saturating_sub(1);
-                    if self.loads_unanswered == 0 {
-                        self.loading = false;
+                    if self.loads_unanswered == 0 && !self.stopped {
+                        self.state.opening = None;
                         out.push(Happened::Failed(e));
                     }
                 }
@@ -1179,6 +1246,16 @@ impl Player {
                 _ => {}
             }
         }
+        if let Some(Opening::Stream { deadline }) = self.state.opening
+            && std::time::Instant::now() >= deadline
+        {
+            self.stop();
+            let seconds = STREAM_OPEN_TIMEOUT.as_secs();
+            out.push(Happened::Failed(tr!(
+                format!("the stream did not open in {seconds} s"),
+                format!("поток не открылся за {seconds} с")
+            )));
+        }
         self.select_sub_file();
         out
     }
@@ -1187,7 +1264,7 @@ impl Player {
     /// own has its tracks: those subtitles, found by their file among the
     /// tracks mpv loaded itself, else loaded; nothing if the file is gone.
     fn select_sub_file(&mut self) {
-        if self.loading || self.state.tracks.is_empty() {
+        if self.loading() || self.state.tracks.is_empty() {
             return;
         }
         let Some(file) = self.sub_file.take() else {
@@ -1265,6 +1342,13 @@ impl Player {
         self.mpv.set("pause", &Value::Flag(false));
         // The A-B points are the file's: mpv would keep them for the next.
         self.set_loop(None, None);
+        let opening = if crate::playlist::is_stream_url(path) {
+            Opening::Stream {
+                deadline: std::time::Instant::now() + STREAM_OPEN_TIMEOUT,
+            }
+        } else {
+            Opening::File
+        };
         let path = path.to_string_lossy();
         // File-local options: the next file starts afresh.
         let id = |n: Option<i64>| n.map_or("no".to_owned(), |n| n.to_string());
@@ -1310,7 +1394,7 @@ impl Player {
         self.state.tracks.clear();
         self.state.width = None;
         self.state.height = None;
-        self.loading = true;
+        self.state.opening = Some(opening);
         self.loads_unanswered += 1;
         self.stopped = false;
         self.last_seek = None;
@@ -1320,7 +1404,7 @@ impl Player {
 
     /// A file was asked for and has not loaded or failed yet.
     pub fn loading(&self) -> bool {
-        self.loading
+        self.state.opening.is_some()
     }
 
     /// Show the subtitles of `file` in the file loading, once its tracks
@@ -1374,7 +1458,7 @@ impl Player {
     /// Unload the file: the picture goes black.
     pub fn stop(&mut self) {
         self.mpv.command(0, &["stop"]);
-        self.loading = false;
+        self.state.opening = None;
         self.stopped = true;
     }
 
@@ -1498,7 +1582,7 @@ impl Player {
         let needed = holds(&self.af) || (filters_changed && holds(&self.af_before));
         // Not at the end (keep-open): a seek there ends the file again.
         let playing = !self.state.idle
-            && !self.loading
+            && !self.loading()
             && !self.state.eof
             && tracks::selected(&self.state.tracks, Kind::Audio).is_some();
         if needed && playing {
@@ -1946,7 +2030,6 @@ mod tests {
             state: State::default(),
             scan_asked: None,
             live_asked: None,
-            loading: false,
             loads_unanswered: 0,
             entry: None,
             stopped: false,
@@ -2040,7 +2123,6 @@ mod tests {
             state: State::default(),
             scan_asked: None,
             live_asked: None,
-            loading: false,
             loads_unanswered: 0,
             entry: None,
             stopped: false,
@@ -2174,7 +2256,6 @@ mod tests {
                 state: State::default(),
                 scan_asked: None,
                 live_asked: None,
-                loading: false,
                 loads_unanswered: 0,
                 entry: None,
                 stopped: false,
@@ -2259,7 +2340,6 @@ mod tests {
             state: State::default(),
             scan_asked: None,
             live_asked: None,
-            loading: false,
             loads_unanswered: 0,
             entry: None,
             stopped: false,
@@ -2340,7 +2420,6 @@ mod tests {
             state: State::default(),
             scan_asked: None,
             live_asked: None,
-            loading: false,
             loads_unanswered: 0,
             entry: None,
             stopped: false,
@@ -2379,6 +2458,57 @@ mod tests {
         // And the next one's error is not taken for the file before's.
         player.load(&dir.join("metalmpv missing 3.mkv"), None, None);
         assert_eq!(failures(&mut player), 1);
+    }
+
+    #[test]
+    #[ignore = "needs vendor/libmpv"]
+    fn stalled_stream_can_be_cancelled_or_time_out() {
+        use std::net::TcpListener;
+        use std::time::{Duration, Instant};
+
+        // An open TCP port whose server never sends an HTTP response.
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = PathBuf::from(format!("http://{}/live.m3u8", server.local_addr().unwrap()));
+        let mut player = Player::headless();
+        player.load(&url, None, None);
+        let Some(Opening::Stream { deadline }) = player.state.opening else {
+            panic!("missing connection deadline");
+        };
+        assert!(deadline > Instant::now());
+        player.stop();
+        assert!(!player.loading());
+        assert!(
+            !player
+                .poll()
+                .iter()
+                .any(|h| matches!(h, Happened::Failed(_)))
+        );
+
+        player.load(&url, None, None);
+        player.state.opening = Some(Opening::Stream {
+            deadline: Instant::now(),
+        });
+        let failures = player
+            .poll()
+            .into_iter()
+            .filter(|h| matches!(h, Happened::Failed(_)))
+            .count();
+        assert_eq!(failures, 1);
+        assert!(!player.loading());
+
+        player.load(Path::new(&crate::samples::video()), None, None);
+        assert_eq!(player.state.opening, Some(Opening::File));
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let events = player.poll();
+            assert!(!events.iter().any(|h| matches!(h, Happened::Failed(_))));
+            if events.contains(&Happened::FileLoaded) {
+                break;
+            }
+            assert!(Instant::now() < end, "replacement file did not load");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!player.loading());
     }
 
     /// Plays a real file without a window and reads its tracks:
@@ -2449,7 +2579,6 @@ mod tests {
             state: State::default(),
             scan_asked: None,
             live_asked: None,
-            loading: false,
             loads_unanswered: 0,
             entry: None,
             stopped: false,
@@ -2473,7 +2602,7 @@ mod tests {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while std::time::Instant::now() < deadline {
                 player.poll();
-                if !player.loading && player.state.tracks.len() > 3 {
+                if !player.loading() && player.state.tracks.len() > 3 {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
@@ -2536,7 +2665,6 @@ mod tests {
             state: State::default(),
             scan_asked: None,
             live_asked: None,
-            loading: false,
             loads_unanswered: 0,
             entry: None,
             stopped: false,
@@ -2656,7 +2784,6 @@ mod tests {
             state: State::default(),
             scan_asked: None,
             live_asked: None,
-            loading: false,
             loads_unanswered: 0,
             entry: None,
             stopped: false,
@@ -2890,7 +3017,6 @@ mod tests {
             state: State::default(),
             scan_asked: None,
             live_asked: None,
-            loading: false,
             loads_unanswered: 0,
             entry: None,
             stopped: false,
@@ -3288,7 +3414,6 @@ mod tests {
             state: State::default(),
             scan_asked: None,
             live_asked: None,
-            loading: false,
             loads_unanswered: 0,
             entry: None,
             stopped: false,

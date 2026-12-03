@@ -139,7 +139,7 @@ fn full(ui: &mut Ui, mut bar: Bar<'_>) -> Vec<Cmd> {
         ui,
         slot(&mut x, SMALL),
         tr!("Stop", "Стоп"),
-        !state.idle,
+        !state.idle || state.opening.is_some(),
         |p, o, c, _| icons::stop(p, o, ICON * 0.85, c),
     )
     .clicked()
