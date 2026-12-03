@@ -287,6 +287,7 @@ impl App {
             .filter(|_| {
                 self.settings.seek_preview
                     && !state.idle
+                    && !state.disc_menu
                     && state.width.is_some()
                     && self.player.as_ref().is_some_and(|p| !p.loading())
             });

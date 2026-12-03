@@ -253,6 +253,8 @@ pub struct App {
     /// The middle button went down on the picture: the playlist shows or
     /// hides when it is let go.
     middle_press: bool,
+    /// The point of a DVD's menu the pointer was last over, sent to it once.
+    disc_hover: Option<egui::Pos2>,
     /// While comparing, the middle button drags the picture: where it went
     /// down and the pan then.
     pan_drag: Option<(egui::Pos2, [f64; 2])>,
@@ -504,6 +506,7 @@ impl App {
             save_now: None,
             menu_press: false,
             middle_press: false,
+            disc_hover: None,
             pan_drag: None,
             compare_drop: None,
             audio_drop: None,
@@ -891,8 +894,10 @@ impl eframe::App for App {
             let selected = ctx
                 .with_plugin(|s: &mut egui::text_selection::LabelSelectionState| s.has_selection())
                 .unwrap_or(false);
+            // A DVD's menu takes the arrows, Enter and Backspace.
+            let disc_menu = state.disc_menu && self.compare.is_none();
             cmds.extend(
-                input::keys(&ctx, &self.settings.keys)
+                input::keys(&ctx, &self.settings.keys, disc_menu)
                     .into_iter()
                     .filter(|c| !(selected && *c == Cmd::CopyFrame)),
             );

@@ -106,6 +106,15 @@ pub(super) fn context_menu(
     crate::ui::tracks::menus(ui, &state.tracks, state.mute, &mut menu_cmds);
     chapters_menu(ui, state, chapter_marks, &mut menu_cmds);
     editions_menu(ui, state, &mut menu_cmds);
+    if !state.idle && state.disc_menu_id.is_some() {
+        command(
+            ui,
+            tr!("DVD menu", "Меню DVD"),
+            true,
+            Cmd::DiscMenu,
+            &mut menu_cmds,
+        );
+    }
     ui.separator();
     item(ui, tr!("Settings…", "Настройки…").into(), Cmd::Settings);
     item(ui, tr!("About", "О программе").into(), Cmd::About);

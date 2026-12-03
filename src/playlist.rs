@@ -932,6 +932,12 @@ pub fn disc_of(path: &Path) -> Option<(Disc, &Path)> {
     })
 }
 
+/// Whether `path` plays a DVD: its folder's `VIDEO_TS.IFO` or its image
+/// (whose start is read).
+pub fn is_dvd(path: &Path) -> bool {
+    matches!(disc_of(path), Some((Disc::Dvd, _))) || disc_image(path) == Some(Disc::Dvd)
+}
+
 /// The name a disc's entry is shown by: its folder's (`Film` for
 /// `Film\VIDEO_TS\VIDEO_TS.IFO`), or the kind and the drive for a drive's
 /// root (`DVD (E:)`).

@@ -38,6 +38,31 @@ impl Geometry {
         Rect::from_center_size(centre, self.view_size(a))
     }
 
+    /// The point of the frame as decoded (0 to 1 from its top left corner)
+    /// under `at`, a point of the area in fractions of it; none off the
+    /// picture. The picture shown is the frame mirrored when it is flipped
+    /// or mirrored (not both: `Adjust::filters`), then turned by mpv's
+    /// `video-rotate` clockwise, fitted, zoomed and panned ([`Self::view`]).
+    pub fn source_at(self, a: &Adjust, at: Vec2) -> Option<Pos2> {
+        let view = self.view(a);
+        let shown = view.min + at * view.size();
+        if !(0.0..=1.0).contains(&shown.x) || !(0.0..=1.0).contains(&shown.y) {
+            return None;
+        }
+        // Turned back anticlockwise.
+        let (x, y) = match a.rotation() {
+            90 => (shown.y, 1.0 - shown.x),
+            180 => (1.0 - shown.x, 1.0 - shown.y),
+            270 => (1.0 - shown.y, shown.x),
+            _ => (shown.x, shown.y),
+        };
+        Some(if a.flip != a.mirror {
+            pos2(1.0 - x, y)
+        } else {
+            pos2(x, y)
+        })
+    }
+
     /// The size of [`Self::view`], whatever the pan.
     fn view_size(self, a: &Adjust) -> Vec2 {
         if self.aspect <= 0.0 || self.area.x <= 0.0 || self.area.y <= 0.0 {
@@ -197,6 +222,42 @@ mod tests {
         assert!(wide.zoomed_in(&a));
         let v = wide.view(&a);
         assert!(v.width() < 0.7 && v.height() > 1.1);
+    }
+
+    #[test]
+    fn the_frames_point_under_the_pointer() {
+        let near = |p: Option<Pos2>, x: f32, y: f32| {
+            p.is_some_and(|p| (p.x - x).abs() < 1e-4 && (p.y - y).abs() < 1e-4)
+        };
+        // A 4:3 DVD in a 16:9 area: black bars left and right.
+        let g = Geometry::new(Some([720.0, 540.0]), vec2(1600.0, 900.0));
+        let mut a = Adjust::default();
+        assert!(near(g.source_at(&a, vec2(0.5, 0.5)), 0.5, 0.5));
+        // The picture's left edge is at 1/8 of the area.
+        assert!(near(g.source_at(&a, vec2(0.125, 0.0)), 0.0, 0.0));
+        assert_eq!(g.source_at(&a, vec2(0.05, 0.5)), None, "on a bar");
+        // Zoomed twice: the area's corner is the frame's quarter.
+        a.zoom = 200;
+        let g = Geometry::new(Some([1920.0, 1080.0]), vec2(1600.0, 900.0));
+        assert!(near(g.source_at(&a, vec2(0.0, 0.0)), 0.25, 0.25));
+        // Turned a quarter clockwise: the top right corner shown is the
+        // frame's top left; mirrored, its top right.
+        let mut a = Adjust {
+            rotate: 90,
+            ..Adjust::default()
+        };
+        let g = Geometry::new(Some([1080.0, 1920.0]), vec2(1080.0, 1920.0));
+        assert!(near(g.source_at(&a, vec2(1.0, 0.0)), 0.0, 0.0));
+        assert!(near(g.source_at(&a, vec2(1.0, 1.0)), 1.0, 0.0));
+        a.mirror = true;
+        assert!(near(g.source_at(&a, vec2(1.0, 0.0)), 1.0, 0.0));
+        // Upside down: the bottom left shown is the frame's top left.
+        let a = Adjust {
+            flip: true,
+            ..Adjust::default()
+        };
+        let g = Geometry::new(Some([1920.0, 1080.0]), vec2(1600.0, 900.0));
+        assert!(near(g.source_at(&a, vec2(0.0, 1.0)), 0.0, 0.0));
     }
 
     #[test]

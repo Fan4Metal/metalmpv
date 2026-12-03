@@ -122,6 +122,17 @@ pub enum Cmd {
     Chapter(usize),
     /// Play edition `id` (mpv's): a disc's title, a file's edition.
     Edition(i64),
+    /// Go to a DVD's root menu (`Alt+M`).
+    DiscMenu,
+    /// A key of a DVD's menu while one shows: the arrows, Enter, Backspace.
+    DiscKey(DiscKey),
+    /// The pointer over a DVD's menu at `x`, `y` of the frame as decoded
+    /// (0 to 1); `click`: pressed there.
+    DiscPointer {
+        x: f32,
+        y: f32,
+        click: bool,
+    },
     /// Show or hide the chapter marks on the seek bar.
     ToggleChapterMarks,
     /// Turn the user's shaders on or off (`quality.rs`).
@@ -246,6 +257,47 @@ pub enum Cmd {
     EndCompare,
 }
 
+/// The keys a DVD's menu takes while it shows, in place of their own
+/// commands, as a player's remote: the arrows move between its buttons,
+/// Enter presses one, Backspace goes back (`Escape` keeps its own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    Select,
+    Back,
+}
+
+impl DiscKey {
+    /// Of a key without modifiers.
+    fn of(key: egui::Key) -> Option<Self> {
+        use egui::Key;
+        Some(match key {
+            Key::ArrowUp => Self::Up,
+            Key::ArrowDown => Self::Down,
+            Key::ArrowLeft => Self::Left,
+            Key::ArrowRight => Self::Right,
+            Key::Enter => Self::Select,
+            Key::Backspace => Self::Back,
+            _ => return None,
+        })
+    }
+
+    /// mpv's `discnav` action.
+    pub fn action(self) -> &'static str {
+        match self {
+            Self::Up => "up",
+            Self::Down => "down",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Select => "select",
+            Self::Back => "prev",
+        }
+    }
+}
+
 /// The step of the volume keys and of a wheel notch, in percent.
 pub const VOLUME_STEP: f64 = 5.0;
 
@@ -257,13 +309,26 @@ pub fn command(map: &Keymap, chord: Chord, repeat: bool) -> Option<Cmd> {
 }
 
 /// The commands of this frame's keys and of the mouse's side buttons, in
-/// order. Consumed keys are not seen by the widgets; call it when no text
-/// field has the focus.
-pub fn keys(ctx: &egui::Context, map: &Keymap) -> Vec<Cmd> {
+/// order; while a DVD's menu shows (`disc_menu`), its keys go to it.
+/// Consumed keys are not seen by the widgets; call it when no text field
+/// has the focus.
+pub fn keys(ctx: &egui::Context, map: &Keymap, disc_menu: bool) -> Vec<Cmd> {
     ctx.input(|i| {
         i.events
             .iter()
             .filter_map(|e| {
+                if disc_menu
+                    && let egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } = e
+                    && modifiers.is_none()
+                    && let Some(k) = DiscKey::of(*key)
+                {
+                    return Some(Cmd::DiscKey(k));
+                }
                 let (chord, repeat) = Chord::of_event(e, i.modifiers)?;
                 command(map, chord, repeat)
             })

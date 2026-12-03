@@ -43,6 +43,38 @@ impl App {
         if visible && self.settings.navigator {
             self.corner_navigator(ui, rect, state);
         }
+        // A DVD's menu: the pointer highlights its buttons, a click presses
+        // one (not the second of a double click, which switches fullscreen:
+        // the first pressed one already).
+        if visible && state.disc_menu && self.compare.is_none() {
+            let geometry = ui::navigator::Geometry::new(self.picture_size(state), rect.size());
+            let at = |p: egui::Pos2| geometry.source_at(&self.adjust, (p - rect.min) / rect.size());
+            let click = response
+                .clicked()
+                .then(|| response.interact_pointer_pos())
+                .flatten()
+                .filter(|_| !ui::double_clicked(&response))
+                .and_then(at);
+            let hover = response
+                .hovered()
+                .then(|| ui.input(|i| i.pointer.hover_pos()))
+                .flatten()
+                .and_then(at);
+            if let Some(p) = click {
+                cmds.push(Cmd::DiscPointer {
+                    x: p.x,
+                    y: p.y,
+                    click: true,
+                });
+            } else if let Some(p) = hover.filter(|p| self.disc_hover != Some(*p)) {
+                cmds.push(Cmd::DiscPointer {
+                    x: p.x,
+                    y: p.y,
+                    click: false,
+                });
+            }
+            self.disc_hover = hover;
+        }
         // In the mini player, the player's window again.
         if ui::double_clicked(&response) {
             cmds.push(if self.mini.is_some() {

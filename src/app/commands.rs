@@ -75,6 +75,24 @@ impl App {
                     self.osd.show(Osd::Text(text));
                 }
             }
+            Cmd::DiscMenu => {
+                if let Some(player) = &mut self.player
+                    && player.state.disc_menu_id.is_some()
+                {
+                    player.set_loop(None, None);
+                    player.disc_nav("menu");
+                }
+            }
+            Cmd::DiscKey(key) => {
+                if let Some(player) = &self.player {
+                    player.disc_nav(key.action());
+                }
+            }
+            Cmd::DiscPointer { x, y, click } => {
+                if let Some(player) = &self.player {
+                    player.disc_pointer(x, y, click);
+                }
+            }
             Cmd::ShowPosition => {
                 let state = self.state();
                 if let (false, Some(time)) = (state.idle, state.time) {

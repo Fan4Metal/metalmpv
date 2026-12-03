@@ -179,9 +179,11 @@ enum Prop {
     LoopB,
     EditionList,
     Edition,
+    DiscMenu,
+    Sid,
 }
 
-const PROPS: [(Prop, &str, sys::mpv_format); 25] = [
+const PROPS: [(Prop, &str, sys::mpv_format); 27] = [
     (Prop::Pause, "pause", sys::MPV_FORMAT_FLAG),
     (Prop::TimePos, "time-pos", sys::MPV_FORMAT_DOUBLE),
     (Prop::Duration, "duration", sys::MPV_FORMAT_DOUBLE),
@@ -219,6 +221,10 @@ const PROPS: [(Prop, &str, sys::mpv_format); 25] = [
     // A disc's titles, a Matroska file's editions (`editions.rs`).
     (Prop::EditionList, "edition-list", sys::MPV_FORMAT_NODE),
     (Prop::Edition, "current-edition", sys::MPV_FORMAT_INT64),
+    // A DVD's menu on screen (unavailable but for a disc: no).
+    (Prop::DiscMenu, "disc-menu-active", sys::MPV_FORMAT_FLAG),
+    // The subtitles' option, for a DVD's menu (`Player::follow_disc_menu`).
+    (Prop::Sid, "sid", sys::MPV_FORMAT_NODE),
 ];
 
 impl Prop {
@@ -377,9 +383,16 @@ pub struct State {
     /// one playing.
     pub editions: Vec<crate::editions::Edition>,
     pub edition: Option<i64>,
-    /// The edition the file started with (mpv's choice: a disc's longest
-    /// title), once another is chosen ([`Player::set_edition`]).
+    /// The edition the file started with (mpv's choice), once another is
+    /// chosen ([`Player::set_edition`]); a file's editions only.
     pub first_edition: Option<i64>,
+    /// A DVD shows one of its menus (`disc-menu-active`): the keys and the
+    /// mouse go to it ([`Player::disc_nav`]).
+    pub disc_menu: bool,
+    /// The edition that is the disc's menu: it has one to go to.
+    pub disc_menu_id: Option<i64>,
+    /// mpv's `sid` is "no", the subtitles off: not "auto", nor a track.
+    pub sid_no: bool,
     /// The file's tags, in the file's order, as mpv names them.
     pub metadata: Vec<(String, String)>,
     pub file_size: Option<i64>,
@@ -599,6 +612,9 @@ impl Default for State {
             editions: Vec::new(),
             edition: None,
             first_edition: None,
+            disc_menu: false,
+            disc_menu_id: None,
+            sid_no: false,
             metadata: Vec::new(),
             file_size: None,
             file_format: None,
@@ -614,9 +630,17 @@ impl Default for State {
 }
 
 impl State {
-    /// Another edition than the file started with plays: its position and
-    /// tracks are not the file's to remember.
+    /// Another edition than the file opens with plays, or a disc's menu
+    /// is shown: the position and the tracks are not the file's to
+    /// remember. A disc opens with its longest title (a remembered position
+    /// is in it), whether it started there, from its menu or from another
+    /// title; a file with the edition it started with.
     pub fn other_edition(&self) -> bool {
+        if crate::editions::of_disc(&self.editions) {
+            return self.disc_menu
+                || self.edition.is_some()
+                    && self.edition != crate::editions::longest(&self.editions);
+        }
         self.first_edition.is_some() && self.first_edition != self.edition
     }
 
@@ -625,7 +649,7 @@ impl State {
     /// it would start with mpv's choice.
     pub fn edition_option(&self) -> Option<(&'static str, String)> {
         self.edition
-            .filter(|_| self.editions.len() > 1)
+            .filter(|_| self.editions.len() > 1 && !self.disc_menu)
             .map(|id| ("edition", id.to_string()))
     }
 
@@ -660,8 +684,14 @@ impl State {
             }
             Prop::TrackList => self.tracks = tracks::from_value(value),
             Prop::ChapterList => self.chapters = chapters::from_value(value),
-            Prop::EditionList => self.editions = crate::editions::from_value(value),
+            Prop::EditionList => {
+                self.editions = crate::editions::from_value(value);
+                self.disc_menu_id = crate::editions::menu_of(value);
+            }
             Prop::Edition => self.edition = value.int(),
+            Prop::DiscMenu => self.disc_menu = value.flag(),
+            // "auto", a track's number, or no (a flag).
+            Prop::Sid => self.sid_no = *value == Value::Flag(false),
             Prop::Metadata => {
                 self.metadata = match value {
                     Value::Map(entries) => entries
@@ -902,6 +932,9 @@ pub struct Player {
     /// A sound file of its own remembered for the file loading, as
     /// `sub_file`; the file starts without sound until it is chosen.
     audio_file: Option<PathBuf>,
+    /// The subtitles were turned on for a DVD's menu ([`Self::follow_disc_menu`]):
+    /// off again when it closes.
+    menu_subs: bool,
     last_seek: Option<SeekMark>,
     /// The audio filters mpv has, and those before the last change
     /// ([`Player::resync_audio`]).
@@ -951,6 +984,7 @@ impl Player {
             subs_off: false,
             sub_file: None,
             audio_file: None,
+            menu_subs: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -1012,6 +1046,7 @@ impl Player {
             subs_off: false,
             sub_file: None,
             audio_file: None,
+            menu_subs: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -1105,9 +1140,17 @@ impl Player {
                         if prop == Prop::VideoParams {
                             self.follow_hdr_target();
                         }
+                        if matches!(prop, Prop::DiscMenu | Prop::Sid) {
+                            self.follow_disc_menu();
+                        }
                         if prop == Prop::EofReached && self.state.eof && !was_eof {
                             if self.loading() || self.stopped {
                                 log::debug!("end of the file before the one loading: ignored");
+                                self.state.eof = false;
+                            } else if self.state.disc_menu {
+                                // A still menu holds its picture as an end
+                                // of the data: the disc goes on from it.
+                                log::debug!("a disc's menu holds its picture");
                                 self.state.eof = false;
                             } else {
                                 let seek = self.last_seek.take();
@@ -1406,7 +1449,13 @@ impl Player {
         let mut options = Vec::new();
         if let Some(t) = start {
             options.push(format!("start={t:.3}"));
+        } else if crate::playlist::is_dvd(Path::new(&*path)) {
+            // A DVD from its start begins as a player does it: what the
+            // disc plays first, then its menu. A position left in it goes
+            // on in its longest title, as without the option.
+            options.push("disc-menu=yes".to_owned());
         }
+        self.menu_subs = false;
         // Always given: setting `aid`/`sid`/`vid` during a file sets mpv's
         // option too, and the next file would start with that track number
         // (or none) instead of mpv's choice.
@@ -1908,6 +1957,36 @@ impl Player {
         self.mpv.set("edition", &Value::Int(id));
     }
 
+    /// Send a DVD's menu a key: `up`, `down`, `left`, `right`, `select`,
+    /// `prev`, or `menu` for its root menu (mpv's `discnav`; nothing when
+    /// no disc plays).
+    pub fn disc_nav(&self, action: &str) {
+        self.mpv.command(0, &["discnav", action]);
+    }
+
+    /// Send a DVD's menu the pointer at `x`, `y` of the frame as decoded
+    /// (0 to 1 from its top left corner); `click` presses the button there,
+    /// else it is only highlighted. mpv would take its own pointer, which
+    /// the render API's window does not give it.
+    pub fn disc_pointer(&self, x: f32, y: f32, click: bool) {
+        let action = if click { "mouse-click" } else { "mouse-move" };
+        let (x, y) = (format!("{x:.4}"), format!("{y:.4}"));
+        self.mpv.command(0, &["discnav", action, &x, &y]);
+    }
+
+    /// A DVD's buttons are drawn by its subpicture stream, a subtitle track
+    /// mpv selects for a menu unless the subtitles are off (`sid=no`): they
+    /// are turned to mpv's choice while a menu shows, and off again after.
+    fn follow_disc_menu(&mut self) {
+        if self.state.disc_menu && self.state.sid_no && !self.menu_subs {
+            self.menu_subs = true;
+            self.mpv.set("sid", &Value::Str("auto".into()));
+        } else if !self.state.disc_menu && self.menu_subs {
+            self.menu_subs = false;
+            self.mpv.set("sid", &Value::Str("no".into()));
+        }
+    }
+
     /// Load the sound of file `path` as an audio track and play it.
     pub fn add_audio(&mut self, path: &Path) {
         self.mpv
@@ -2120,6 +2199,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
+            menu_subs: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2214,6 +2294,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
+            menu_subs: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2348,6 +2429,7 @@ mod tests {
                 subs_off: false,
                 sub_file: None,
                 audio_file: None,
+                menu_subs: false,
                 last_seek: None,
                 data_end_at: None,
                 ran_out_at: None,
@@ -2433,6 +2515,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
+            menu_subs: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2514,6 +2597,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
+            menu_subs: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2674,6 +2758,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
+            menu_subs: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2769,7 +2854,9 @@ mod tests {
             false
         };
         let started = std::time::Instant::now();
-        player.load(&disc, None, None);
+        // From a position: the longest title (a DVD from its start shows
+        // its menu, `dvd_menu`).
+        player.load(&disc, Some(0.0), None);
         let ready = |s: &State| {
             s.duration.is_some_and(|d| d > 0.0)
                 && tracks::selected(&s.tracks, Kind::Video).is_some()
@@ -2855,12 +2942,104 @@ mod tests {
             player.state.edition_option(),
             Some(("edition", other.id.to_string()))
         );
-        player.load(&disc, None, None);
+        player.load(&disc, Some(0.0), None);
         assert!(
             wait(&mut player, &|s| s.edition == first && !s.tracks.is_empty()),
             "the next load kept the title"
         );
         assert!(!player.state.other_edition());
+    }
+
+    /// A DVD in METALMPV_DISC (a folder or an image) from its start shows
+    /// its menu, its buttons drawn with the subtitles off (`sid=no`), not
+    /// taken for the file's end on a still menu; its longest title goes to
+    /// the root menu and back, the position its own again.
+    /// `cargo test dvd_menu -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs vendor/libmpv and a DVD in METALMPV_DISC"]
+    fn dvd_menu() {
+        let Ok(folder) = std::env::var("METALMPV_DISC") else {
+            eprintln!("METALMPV_DISC is not set");
+            return;
+        };
+        let folder = Path::new(&folder);
+        let disc = if folder.is_file() {
+            folder.to_path_buf()
+        } else {
+            crate::playlist::disc_in(folder).expect("a disc's folder")
+        };
+        if !crate::playlist::is_dvd(&disc) {
+            eprintln!("not a DVD: {}", disc.display());
+            return;
+        }
+        let mut player = Player::headless();
+        let happened = std::cell::RefCell::new(Vec::new());
+        let wait = |player: &mut Player, secs: u64, until: &dyn Fn(&State) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+            while std::time::Instant::now() < deadline {
+                happened.borrow_mut().extend(player.poll());
+                if until(&player.state) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            false
+        };
+        // The subtitles off, as a file's remembered tracks give them.
+        let off = Tracks {
+            audio: None,
+            sub: None,
+            sub_file: None,
+            audio_file: None,
+        };
+        let started = std::time::Instant::now();
+        player.load(&disc, None, Some(off));
+        assert!(
+            wait(&mut player, 20, &|s| s.disc_menu && s.edition.is_some()),
+            "no menu"
+        );
+        eprintln!("menu in {:?}", started.elapsed());
+        let s = &player.state;
+        assert_eq!(s.edition, s.disc_menu_id, "the menu's edition");
+        assert!(s.other_edition(), "a menu's position is not the disc's");
+        assert_eq!(s.edition_option(), None);
+        // Its buttons' subpicture: a subtitle track while it shows.
+        assert!(
+            wait(&mut player, 10, &|s| tracks::selected(&s.tracks, Kind::Sub)
+                .is_some()),
+            "no subtitle track for the buttons"
+        );
+        // A still menu stays: no end of the file.
+        wait(&mut player, 3, &|_| false);
+        {
+            let happened = happened.borrow();
+            assert!(!happened.contains(&Happened::Eof), "{happened:?}");
+        }
+        // The longest title, the menu from it, the title again.
+        let longest = crate::editions::longest(&player.state.editions).expect("titles");
+        player.set_edition(longest);
+        assert!(
+            wait(&mut player, 20, &|s| !s.disc_menu
+                && s.edition == Some(longest)),
+            "the longest title: {:?}",
+            player.state.edition
+        );
+        assert!(!player.state.other_edition());
+        assert!(
+            wait(&mut player, 10, &|s| s.sid_no),
+            "the subtitles off again after the menu"
+        );
+        player.disc_nav("menu");
+        assert!(
+            wait(&mut player, 20, &|s| s.disc_menu),
+            "no root menu from the title"
+        );
+        player.set_edition(longest);
+        assert!(
+            wait(&mut player, 20, &|s| !s.disc_menu
+                && s.edition == Some(longest)),
+            "the title again"
+        );
     }
 
     /// Sound files of their own: a dubbing in `Rus Sound` named after the
@@ -3002,6 +3181,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
+            menu_subs: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3123,6 +3303,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
+            menu_subs: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3357,6 +3538,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
+            menu_subs: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3755,6 +3937,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
+            menu_subs: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,

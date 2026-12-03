@@ -84,7 +84,7 @@ impl App {
                 // Esc here closes this window, not the program; so does
                 // the playlist's key (a player in fullscreen would show
                 // its own playlist for it).
-                for cmd in input::keys(&ctx, &self.settings.keys) {
+                for cmd in input::keys(&ctx, &self.settings.keys, false) {
                     match cmd {
                         Cmd::Escape | Cmd::TogglePlaylist => close = true,
                         cmd => cmds.push(cmd),

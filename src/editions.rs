@@ -3,7 +3,11 @@
 //! (00:43:03.400)", and the disc's menu as one more, "Disc Menu"), or a
 //! Matroska file's editions. The context menu's **Titles** (**Editions**)
 //! lists them; choosing one sets mpv's `edition`, which switches in place
-//! (setting `current-edition` changed nothing on a disc).
+//! (setting `current-edition` changed nothing on a disc). An edition's id
+//! is the title's index on the disc from 0 (its name's number less one);
+//! the menu's is the last, and `current-edition` is it while the disc shows
+//! a menu. The length in the name is the whole title's; mpv's `duration`
+//! is that of the part (program chain) playing, which may be less.
 
 use crate::i18n::Lang;
 use crate::mpv::Value;
@@ -47,6 +51,38 @@ pub fn from_value(list: &Value) -> Vec<Edition> {
     all.into_iter()
         .filter(|e| !disc || e.disc.is_some())
         .collect()
+}
+
+/// The id of a disc's menu in an `edition-list` value: the entry after its
+/// titles that is not one ("Disc Menu"), if the disc has titles.
+pub fn menu_of(list: &Value) -> Option<i64> {
+    let mut titles = false;
+    let mut menu = None;
+    for e in list.list() {
+        let Some(id) = e.get("id").and_then(Value::int) else {
+            continue;
+        };
+        let name = e.get("title").and_then(Value::string).unwrap_or_default();
+        if disc_title(name.trim()).is_some() {
+            titles = true;
+        } else {
+            menu = Some(id);
+        }
+    }
+    menu.filter(|_| titles)
+}
+
+/// The title mpv plays when none is asked for: a disc's longest, the first
+/// of the longest; none for a file's editions.
+pub fn longest(editions: &[Edition]) -> Option<i64> {
+    editions
+        .iter()
+        .filter_map(|e| Some((e.id, e.disc?.1)))
+        .fold(None, |best: Option<(i64, f64)>, (id, length)| match best {
+            Some((_, l)) if l >= length => best,
+            _ => Some((id, length)),
+        })
+        .map(|(id, _)| id)
 }
 
 /// The number and the length a disc title's name gives: "title: 27
@@ -153,6 +189,25 @@ mod tests {
         assert_eq!(editions[2].osd_in(Lang::Ru), "[ Титул 3 (43:03) ]");
         // The logo playing is listed.
         assert_eq!(super::listed(&editions, Some(0)).len(), 4);
+        // The menu, and the title mpv plays without it.
+        assert_eq!(menu_of(&list), Some(4));
+        assert_eq!(longest(&editions), Some(3));
+    }
+
+    #[test]
+    fn the_longest_title_and_the_menu() {
+        // Of two as long, the first (mpv's choice); a file's editions have
+        // neither.
+        let list = Value::List(vec![
+            entry(0, "title: 1 (00:10:00.000)"),
+            entry(1, "title: 2 (00:20:00.000)"),
+            entry(2, "title: 3 (00:20:00.000)"),
+        ]);
+        assert_eq!(longest(&from_value(&list)), Some(1));
+        assert_eq!(menu_of(&list), None, "a Blu-ray without its menu");
+        let file = Value::List(vec![entry(0, "Theatrical"), entry(1, "Director's cut")]);
+        assert_eq!(longest(&from_value(&file)), None);
+        assert_eq!(menu_of(&file), None);
     }
 
     #[test]

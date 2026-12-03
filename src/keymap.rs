@@ -302,6 +302,7 @@ actions! {
     End "end" Playback Cmd::End, [Chord::key(Key::End)];
     PrevChapter "prev_chapter" Playback Cmd::ChapterStep(-1), [Chord::ctrl(Key::PageUp)];
     NextChapter "next_chapter" Playback Cmd::ChapterStep(1), [Chord::ctrl(Key::PageDown)];
+    DiscMenu "disc_menu" Playback Cmd::DiscMenu, [Chord::alt(Key::M)];
     ChapterMarks "chapter_marks" Playback Cmd::ToggleChapterMarks, [];
     Faster "faster" Playback Cmd::Speed(1), [Chord::key(Key::C)];
     Slower "slower" Playback Cmd::Speed(-1), [Chord::key(Key::X)];
@@ -472,6 +473,7 @@ impl Action {
                 "Предыдущая глава (после 5 с — начало текущей)"
             ),
             Action::NextChapter => tr!("Next chapter", "Следующая глава"),
+            Action::DiscMenu => tr!("DVD menu", "Меню DVD"),
             Action::ChapterMarks => tr!(
                 "Chapter marks on the seek bar",
                 "Метки глав на полосе перемотки"
