@@ -4,10 +4,11 @@ Fetch libmpv-2.dll (and the mpv headers, for reference) into vendor\libmpv.
 The player loads libmpv-2.dll from its own folder at run time (src/mpv/sys.rs),
 so the build itself needs nothing; build.py, tools/make_release.py and the
 release workflow call this script and copy the DLL next to the exe. The
-package is a pinned build of shinchiro/mpv-winbuild-cmake, checked against
-its SHA-256. shinchiro keeps only the last 30 builds (about two months), so
-the archive is mirrored unchanged in a pre-release of this repository
-(tag libmpv-<date>), tried first; the original is the fallback. It is packed with the BCJ2 filter, which neither py7zr nor the
+package is a pinned build of zhongfly/mpv-winbuild (daily builds with
+shinchiro/mpv-winbuild-cmake's scripts), checked against its SHA-256. Such
+builds are deleted after a while, so the archive is mirrored unchanged in a
+pre-release of this repository (tag libmpv-<date>), tried first; the
+original is the fallback. It is packed with the BCJ2 filter, which neither py7zr nor the
 tar of Windows can unpack, so the standalone 7zr.exe of 7-Zip (pinned and
 checked as well) is fetched next to it. A second run does nothing when the
 DLL of the pinned build is already there.
@@ -26,20 +27,23 @@ import urllib.request
 from pathlib import Path
 
 # --- The pinned builds --------------------------------------------------------------
-LIBMPV_ASSET = "mpv-dev-x86_64-20261012-git-88eb9f2e73.7z"
+LIBMPV_ASSET = "mpv-dev-x86_64-20261203-git-6a98198312.7z"
 # The mirror first (a pre-release of this repository, made when the build is
 # pinned: gh release create libmpv-<date> --prerelease ... <archive>), then
-# the original, which goes away after about two months.
+# the original, which goes away after a while.
 LIBMPV_URLS = [
-    f"https://github.com/Fan4Metal/metalmpv/releases/download/libmpv-20261012/{LIBMPV_ASSET}",
-    f"https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261012/{LIBMPV_ASSET}",
+    f"https://github.com/Fan4Metal/metalmpv/releases/download/libmpv-20261203/{LIBMPV_ASSET}",
+    f"https://github.com/zhongfly/mpv-winbuild/releases/download/2026-12-03-6a98198312/{LIBMPV_ASSET}",
 ]
-LIBMPV_SHA256 = "a739eef92a907dfb8ea997564a3fa565b2a4f376f20a25755e7645d0c70fe5e6"
+LIBMPV_SHA256 = "6d1d1b7c2cc6620735cd486ece0f217517bc20b18bcd0b93a4af339f8333ce05"
 # For THIRD_PARTY_LICENSES.md (the GPL's corresponding source): the commit of
-# mpv-winbuild-cmake the release was built from (the tag's), and the FFmpeg
-# commit the DLL reports (av_version_info, "N-127375-gf4012774b").
-LIBMPV_BUILD_COMMIT = "1f8d2e76255abc48f0456d9be99b4cab9c6566e6"
-LIBMPV_FFMPEG_COMMIT = "f4012774b"
+# zhongfly/mpv-winbuild the build ran from (its workflow run's head), the
+# commit of shinchiro/mpv-winbuild-cmake that workflow checked out (master at
+# the run's start), and the FFmpeg commit the DLL reports (av_version_info,
+# "N-129473-g979c397ce").
+LIBMPV_BUILD_COMMIT = "d42a89e52ddd4034cc6a9be57d72d3053c007f55"
+LIBMPV_SCRIPTS_COMMIT = "75033c1e5b207aee88d0c44a5839331ba64dfb5d"
+LIBMPV_FFMPEG_COMMIT = "979c397ce"
 SEVENZIP_URL = "https://github.com/ip7z/7zip/releases/download/26.03/7zr.exe"
 SEVENZIP_SHA256 = "ad4c82fadcbdf93c03b4fc440f300509c7d60c5c2f4d183e35d9d70d6957037d"
 # -------------------------------------------------------------------------------------

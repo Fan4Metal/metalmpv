@@ -538,7 +538,7 @@ cargo test
 <details>
 <summary>Как устроена сборка</summary>
 
-`build.py` закрывает `metalmpv.exe`, запущенный из папки `target` проекта (он заблокировал бы файл), при отсутствии загружает libmpv (`tools/get_libmpv.py`) и запускает `cargo build --release`. `tools/get_libmpv.py` скачивает закреплённую сборку libmpv из [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake) и автономный `7zr.exe` из 7-Zip для её распаковки, сверяет оба файла с их SHA-256 и помещает в папку `vendor` (в репозиторий она не входит); `build.rs` копирует DLL рядом с исполняемым файлом. Исполняемый файл статически связан со средой выполнения C (`.cargo/config.toml`) и загружает libmpv во время работы, поэтому кроме Windows ему нужна только `libmpv-2.dll`.
+`build.py` закрывает `metalmpv.exe`, запущенный из папки `target` проекта (он заблокировал бы файл), при отсутствии загружает libmpv (`tools/get_libmpv.py`) и запускает `cargo build --release`. `tools/get_libmpv.py` скачивает закреплённую сборку libmpv из [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild) и автономный `7zr.exe` из 7-Zip для её распаковки, сверяет оба файла с их SHA-256 и помещает в папку `vendor` (в репозиторий она не входит); `build.rs` копирует DLL рядом с исполняемым файлом. Исполняемый файл статически связан со средой выполнения C (`.cargo/config.toml`) и загружает libmpv во время работы, поэтому кроме Windows ему нужна только `libmpv-2.dll`.
 
 </details>
 
@@ -594,7 +594,7 @@ Workflow останавливается, если тег не совпадает
 ## Используемые проекты
 
 - [mpv / libmpv](https://mpv.io): декодирование, воспроизведение и вывод изображения;
-- [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake): поставляемая сборка libmpv для Windows;
+- [mpv-winbuild](https://github.com/zhongfly/mpv-winbuild) и [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake): поставляемая сборка libmpv для Windows и скрипты, которыми она собрана;
 - [egui / eframe](https://github.com/emilk/egui): интерфейс и окно;
 - [Lofty](https://github.com/Serial-ATA/lofty-rs): обложки из тегов;
 - [image](https://github.com/image-rs/image): декодирование обложек;

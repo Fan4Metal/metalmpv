@@ -538,7 +538,7 @@ cargo test
 <details>
 <summary>How the build works</summary>
 
-`build.py` closes a `metalmpv.exe` running from the project's `target` folder, because it would lock the file, fetches libmpv when it is missing (`tools/get_libmpv.py`) and runs `cargo build --release`. `tools/get_libmpv.py` downloads a pinned build of libmpv from [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake) and the standalone `7zr.exe` of 7-Zip to unpack it, checks both against their SHA-256 and puts them into `vendor` (not in the repository); `build.rs` copies the DLL next to the executable. The executable links the C runtime statically (`.cargo/config.toml`) and loads libmpv at run time, so it needs nothing beyond Windows and `libmpv-2.dll`.
+`build.py` closes a `metalmpv.exe` running from the project's `target` folder, because it would lock the file, fetches libmpv when it is missing (`tools/get_libmpv.py`) and runs `cargo build --release`. `tools/get_libmpv.py` downloads a pinned build of libmpv from [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild) and the standalone `7zr.exe` of 7-Zip to unpack it, checks both against their SHA-256 and puts them into `vendor` (not in the repository); `build.rs` copies the DLL next to the executable. The executable links the C runtime statically (`.cargo/config.toml`) and loads libmpv at run time, so it needs nothing beyond Windows and `libmpv-2.dll`.
 
 </details>
 
@@ -594,7 +594,7 @@ The workflow stops if the tag does not match the version in `Cargo.toml` or the 
 ## Built with
 
 - [mpv / libmpv](https://mpv.io): decoding, playback and rendering of every file;
-- [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake): the Windows build of libmpv that is shipped;
+- [mpv-winbuild](https://github.com/zhongfly/mpv-winbuild) and [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake): the Windows build of libmpv that is shipped and the scripts it is made with;
 - [egui / eframe](https://github.com/emilk/egui): the user interface and the window;
 - [Lofty](https://github.com/Serial-ATA/lofty-rs): the covers stored in tags;
 - [image](https://github.com/image-rs/image): decoding the covers;
