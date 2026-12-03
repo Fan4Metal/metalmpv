@@ -1185,7 +1185,7 @@ fn playback(ui: &mut Ui, settings: &mut Settings, changed: &mut Changed) {
 /// The languages of the sound and the subtitles, which subtitles show,
 /// the subtitle files loaded, and the tracks remembered or chosen alike.
 fn tracks_page(ui: &mut Ui, settings: &mut Settings) {
-    use crate::tracks::{SubAuto, SubMode};
+    use crate::tracks::{AutoLoad, SubMode};
     let prefs = &mut settings.track_prefs;
     section(ui, tr!("Sound", "Звук"), |ui| {
         row(
@@ -1197,6 +1197,26 @@ fn tracks_page(ui: &mut Ui, settings: &mut Settings) {
             )),
             LANGUAGES_WIDTH,
             |ui| language_list(ui, "audio_languages", &mut prefs.audio),
+        );
+        divider(ui);
+        row(
+            ui,
+            tr!("Load from the folder", "Подхватывать из папки"),
+            Some(tr!(
+                "Sound files beside a video (a dubbing such as Film.RUS.ac3), and in its Audio, Sound or Rus Sound folder, loaded with it as audio tracks; such a track plays first. Not for sound files themselves.",
+                "Звуковые файлы рядом с видео (озвучка вроде Film.RUS.ac3) и в его папке Audio, Sound или Rus Sound, загружаемые вместе с ним как звуковые дорожки; такая дорожка играет первой. Не для самих звуковых файлов."
+            )),
+            230.0,
+            |ui| {
+                egui::ComboBox::from_id_salt("settings_audio_auto")
+                    .selected_text(prefs.audio_auto.label())
+                    .width(220.0)
+                    .show_ui(ui, |ui| {
+                        for a in AutoLoad::ALL {
+                            ui.selectable_value(&mut prefs.audio_auto, a, a.label());
+                        }
+                    });
+            },
         );
     });
     section(ui, tr!("Subtitles", "Субтитры"), |ui| {
@@ -1249,7 +1269,7 @@ fn tracks_page(ui: &mut Ui, settings: &mut Settings) {
                     .selected_text(prefs.sub_auto.label())
                     .width(220.0)
                     .show_ui(ui, |ui| {
-                        for a in SubAuto::ALL {
+                        for a in AutoLoad::ALL {
                             ui.selectable_value(&mut prefs.sub_auto, a, a.label());
                         }
                     });

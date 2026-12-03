@@ -23,6 +23,8 @@ pub enum Ask {
     },
     /// Subtitles for the file playing when asked: they go to no other.
     Subtitles(PathBuf),
+    /// An audio track for the file playing when asked, as `Subtitles`.
+    Audio(PathBuf),
     SavePlaylist,
     /// The cover's bytes, as they were when asked.
     SaveCover(Vec<u8>),
@@ -42,6 +44,7 @@ impl Ask {
             Ask::Open { add: false } => "open",
             Ask::Open { add: true } => "add",
             Ask::Subtitles(_) => "subtitles",
+            Ask::Audio(_) => "an audio track",
             Ask::SavePlaylist => "the playlist",
             Ask::SaveCover(_) => "the cover",
             Ask::FramesFolder => "the frames' folder",

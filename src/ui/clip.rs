@@ -18,6 +18,8 @@ pub struct Stretch {
     pub from: f64,
     pub to: f64,
     pub audio: Option<i64>,
+    /// A sound file of its own playing (`audio` its id after the file's).
+    pub audio_file: Option<PathBuf>,
     /// The audio track's channels.
     pub channels: Option<i64>,
     pub subs: Subs,
@@ -261,6 +263,7 @@ impl ClipDialog {
                         output,
                         encode: *e,
                         audio: stretch.audio,
+                        audio_file: stretch.audio_file.clone(),
                         channels: stretch.channels,
                         subs: stretch.subs.clone(),
                         sub_style: stretch.sub_style.clone(),

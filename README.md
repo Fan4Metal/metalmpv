@@ -28,7 +28,7 @@ MetalMPV is a video player for Windows with a classic layout: the picture fills 
 - **Every common format**: MP4, MKV, AVI, MOV, WebM, TS, WMV and more, audio files included; subtitles next to the video are loaded automatically.
 - **Hardware decoding** (NVDEC, D3D11VA and others, chosen by libmpv), which can be turned off in the settings.
 - **Picture quality**: fast, standard or high-quality scaling, mpv's user shaders (FSR, Anime4K and the like) and smooth motion, frames shown to the screen's refresh rate and blended between them (see [Settings](#settings)).
-- **Audio tracks and subtitles** in one window by the volume (`T`); subtitles from a file of their own (see [Audio and subtitles](#audio-and-subtitles)).
+- **Audio tracks and subtitles** in one window by the volume (`T`); sound (a dubbing, for instance) and subtitles from files of their own, also taken from the video's folder (see [Audio and subtitles](#audio-and-subtitles)).
 - **Video, sound and subtitles panel** (`U`): the picture's colour, zoom and pan, sharpness, noise reduction, aspect ratio, deinterlacing, HDR tone mapping and rotation; the output device, channels, volume boost up to 200 %, normalization, clearer speech, stereo to 5.1, the subwoofer, a ten-band equalizer and Dolby and DTS sent to a receiver undecoded; the look of the subtitles (see [Video, sound and subtitles panel](#video-sound-and-subtitles-panel)).
 - **File information** (`I`): the cover, the tags and the details of every track in a window over the player, or its main facts alone over the picture (`Ctrl+I`); the cover of an audio file fills the picture (see [File information](#file-information)).
 - **Video map** (`Ctrl+M`): frames of the whole file in a grid on one picture, put on the clipboard for a chat with a language model; also from the command line (see [Video map](#video-map)).
@@ -68,7 +68,7 @@ A file is opened with the **Open** button (the eject symbol, `Ctrl+O`), by dropp
 <details>
 <summary>Dropped files, M3U and IPTV lists, addresses, recent files, the taskbar</summary>
 
-- **Dropped files** are added to the end of the playlist, and play at once only when the playlist was empty or nothing plays (a file the playlist has already plays then from its place; added out of sight, the on-screen message says how many). A subtitle file dropped with a video while nothing plays goes with that video.
+- **Dropped files** are added to the end of the playlist, and play at once only when the playlist was empty or nothing plays (a file the playlist has already plays then from its place; added out of sight, the on-screen message says how many). A subtitle or sound file dropped with a video while nothing plays goes with that video.
 - **M3U and M3U8 playlists** opened, dropped or given on the command line are replaced by their entries: relative paths are from the playlist's folder, `file:///` addresses are taken as paths, and an `.m3u` file not in UTF-8 is read in the system's code page, as older players wrote it. An HLS stream's playlist, with `#EXT-X-` tags, is played as one stream instead. A playlist at an address (`http://…/list.m3u`) and one listed inside another are replaced too, once mpv has read them. Of a list's addresses, only streams play (http, https, rtsp, rtmp, udp and the like); a list from an address names no files on the computer.
 - **IPTV lists**: the `#EXTINF` lines name the entries. The playlist, the window title and saved frames show the channel's name instead of the stream's file name, the tooltip of an entry shows its group, and the channel's logo (`tvg-logo`) is shown beside the name (see **Channel logos** in the settings); **Save the list** writes the names, logos and groups back.
 - **Addresses**: a direct link to a video or a stream (http, https, rtsp, rtmp, udp and others; an address on the command line works too). While an address opens, the window shows "Connecting to …" and **Stop** cancels the attempt; an address that has not opened within 20 seconds is stopped and counts as one that cannot be played, so a playlist moves on to its next entry. Pages of YouTube and other sites are not supported, since the player does not use yt-dlp.
@@ -194,7 +194,17 @@ A function's settings show only while it is on. **Reset all** puts the rest back
 
 ### Audio and subtitles
 
-The button with a speech bubble left of the volume (`T`) opens a window with the audio tracks and the subtitles of the file. Each entry names the language first and the track's title after a dash ("Russian — Superbit"), with badges for the format, the channels and whether the track is external, forced or the file's default. A choice applies at once and the window stays open. **Load from a file…** under the subtitles adds subtitles from a file of their own (SRT, ASS, SSA, VobSub, PGS, WebVTT); a subtitle file dropped onto the playing video is added the same way, and subtitles named like the video next to it are loaded by themselves.
+The button with a speech bubble left of the volume (`T`) opens a window with the audio tracks and the subtitles of the file. Each entry names the language first and the track's title after a dash ("Russian — Superbit"), with badges for the format, the channels and whether the track is external, forced or the file's default. A choice applies at once and the window stays open. **Load from a file…** under the subtitles adds subtitles from a file of their own (SRT, ASS, SSA, VobSub, PGS, WebVTT); a subtitle file dropped onto the playing video is added the same way, and subtitles named like the video next to it are loaded by themselves. **Load from a file…** under the sound likewise adds an audio track from a file of its own (MKA, AC3, E-AC3, DTS, TrueHD, AAC, MP3, FLAC and others), such as a dubbing, and plays it.
+
+<details>
+<summary>Sound from files of their own</summary>
+
+- **Beside the video**: sound files whose names hold the video's (`Film.mka`, `Film.RUS.ac3`) are loaded with it from its folder and from an `Audio`, `Sound`, `Sounds`, `Rus Sound`, `Audio Rus` or `Звук` folder beside it (the **Sound: load from the folder** setting on the **Tracks** page). Such a track plays first. Its language is taken from the file's name (`RUS` in `Film.RUS.ac3`). Nothing is loaded for sound files themselves, such as an album's tracks.
+- **Dropping**: sound files dragged over a playing video offer two places: the left one adds them to the playlist, the right one (**Drop to add the sound to**) loads them as audio tracks of the video.
+- **Remembering**: an audio track of a file of its own, once chosen, is remembered by that file, as subtitles are, and loaded again when the video is opened again; a file no longer there leaves the track the file itself chooses.
+- **Saving the A-B stretch** takes the sound from the same file.
+
+</details>
 
 <details>
 <summary>More on the tracks window</summary>
@@ -225,7 +235,7 @@ When the file has chapters, the seek bar is cut at the start of each, and the to
 <summary>Saving the stretch as a file</summary>
 
 - **File**: an MP4 next to the source, or in the folder of saved frames for an address, with the times in its name; **…** chooses another. A name typed without a folder goes to that folder, and one without `.mp4`, `.mkv` or `.mov` gets `.mp4`. The file playing and a file already there are not written over, except one the **…** dialog was told to replace; that one is replaced only once the new file is complete.
-- **Encoding**: H.264 or HEVC, on the processor (x264, x265) or an NVIDIA card (NVENC), the quality (22 at first; lower is better and larger), and, if wanted, the subtitles shown burnt into the picture in their look. The sound is the audio track playing, in AAC; the audio and subtitle delays and the deinterlacing are those of the player. The stretch is cut exactly at the points.
+- **Encoding**: H.264 or HEVC, on the processor (x264, x265) or an NVIDIA card (NVENC), the quality (22 at first; lower is better and larger), and, if wanted, the subtitles shown burnt into the picture in their look. The sound is the audio track playing (one from a file of its own too), in AAC; the audio and subtitle delays and the deinterlacing are those of the player. The stretch is cut exactly at the points.
 - **Progress**: a progress bar, **Cancel** and **Hide** follow. Hidden, the window lets the player be used while the saving goes on, and `Ctrl+Shift+S` shows it again; the on-screen message names the file saved, or says why it was not (NVENC needs an NVIDIA card). The choices are kept.
 
 </details>
@@ -341,10 +351,11 @@ The sound and the look of the subtitles are set on the [Video, sound and subtitl
 | Setting | Default | Meaning |
 |---|---|---|
 | Sound: languages | none | Up to three languages in order: a file opened for the first time plays the first of them it has; none of them, or none chosen, the track the file marks |
+| Sound: load from the folder | names with the video's | Sound files loaded with a video as its audio tracks, from its folder and its `Audio`, `Sound`, `Sounds`, `Rus Sound`, `Audio Rus` or `Звук` folder: the same name (`Film.mka`), names with the video's in them (`Film.RUS.ac3`), all in the folder, or none. Such a track plays first; nothing is loaded for sound files |
 | Subtitles: shown | as the file marks them | As the file marks them (a default or forced track), off, forced only (the signs and the lines in other languages), or in the languages below |
 | Subtitles: languages | none | Up to three, for "In the languages below": the first of them the file has; none of them, only forced subtitles in the sound's language |
-| Load from the folder | the same name | Subtitle files loaded with a video, from its folder and its `Subs`, `Subtitles` or `Sub` folder: the same name (`Film.srt`), names with the video's in them (`Film.rus.srt`, `Film.Forced.ass`), all in the folder, or none |
-| Remember the tracks | on | A file opened again plays the audio track and the subtitles (or no subtitles) chosen in it last time, whatever its length (subtitles from a file of their own by that file, loaded again if needed); kept for files with more than one audio track or with subtitles |
+| Subtitles: load from the folder | the same name | Subtitle files loaded with a video, from its folder and its `Subs`, `Subtitles` or `Sub` folder: the same name (`Film.srt`), names with the video's in them (`Film.rus.srt`, `Film.Forced.ass`), all in the folder, or none |
+| Remember the tracks | on | A file opened again plays the audio track and the subtitles (or no subtitles) chosen in it last time, whatever its length (sound and subtitles from a file of their own by that file, loaded again if needed); kept for files with more than one audio track or with subtitles |
 | Like tracks in new files | on | A file opened for the first time plays the audio track and the subtitles most like those last chosen by hand: the same title first, else the same language, never a track in another language, and among equals forced subtitles or a commentary as the last one was or was not; subtitles turned off by hand stay off, and no subtitles are chosen while **Subtitles: shown** is off. Meant for series: the voice-over chosen in one episode plays in the next. Nothing alike leaves the usual choice |
 
 </details>
@@ -499,7 +510,7 @@ In the settings, the **Keyboard shortcuts** category lists the actions in groups
 - A combination another action had is taken from that action, and the page says so, with **Undo** beside.
 - A search field above the groups leaves the actions whose name or keys contain the text typed.
 - The round arrow at the right of an action puts its own keys back (taken from the action that had them, with Undo), and **Reset the keys** puts them all back. The menus and tooltips show the keys as they are set.
-- A few actions without a default key can be given one: Stop, A-B repeat: start, end, off (one key for the three in turn), Load subtitles, Equalizer, Reset the equalizer (flat, off), Reset the subtitles' look, Chapter marks on the seek bar, Shaders on or off, Smooth motion on or off, Time: both, elapsed, remaining, Shuffle, Sort and Clear the playlist, Show the file in its folder, Open the folder of saved frames, Save the cover…, Playlist in a window of its own / in the player, IPTV groups in the playlist, How far files were watched in the playlist, Minimize, Maximize, Close the program and End the comparison.
+- A few actions without a default key can be given one: Stop, A-B repeat: start, end, off (one key for the three in turn), Load subtitles, Load an audio track, Equalizer, Reset the equalizer (flat, off), Reset the subtitles' look, Chapter marks on the seek bar, Shaders on or off, Smooth motion on or off, Time: both, elapsed, remaining, Shuffle, Sort and Clear the playlist, Show the file in its folder, Open the folder of saved frames, Save the cover…, Playlist in a window of its own / in the player, IPTV groups in the playlist, How far files were watched in the playlist, Minimize, Maximize, Close the program and End the comparison.
 - The mouse wheel, the double and middle clicks and the media keys stay as described; `Ctrl+V` and `Shift+Insert` cannot be chosen, and `Ctrl+Insert` is taken as `Ctrl+C`.
 
 </details>

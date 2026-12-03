@@ -83,7 +83,7 @@ const ROW_TWO: f32 = 44.0;
 /// or past the room the window has over its button, never under `MIN_LIST`.
 const MAX_LIST: f32 = 480.0;
 const MIN_LIST: f32 = 90.0;
-/// The height under the subtitles' list: Load from a file.
+/// The height under each list: Load from a file.
 const LOAD_ROW: f32 = 36.0;
 
 /// The lists as tabs, the button for two columns at their right.
@@ -177,7 +177,7 @@ fn columns(ui: &mut Ui, all: &[Track], wide: &mut bool, room: impl Fn(&Ui) -> f3
 fn column(ui: &mut Ui, all: &[Track], kind: Kind, room: f32, out: &mut Vec<Cmd>) {
     let audio = kind == Kind::Audio;
     let list = tracks::of_kind(all, kind);
-    let below = if audio { 0.0 } else { LOAD_ROW };
+    let below = LOAD_ROW;
     egui::ScrollArea::vertical()
         .id_salt(("tracks", audio))
         .max_height((room - below).clamp(MIN_LIST, MAX_LIST))
@@ -214,18 +214,28 @@ fn column(ui: &mut Ui, all: &[Track], kind: Kind, room: f32, out: &mut Vec<Cmd>)
                 }
             }
         });
-    if !audio {
-        ui.add_space(6.0);
-        let text = tr!("Load from a file…", "Загрузить из файла…");
-        if super::picture::icon_button(ui, icons::open, text, None, |b| b)
-            .on_hover_text(tr!(
-                "Subtitles from a file of their own (SRT, ASS, …)",
-                "Субтитры из отдельного файла (SRT, ASS, …)"
-            ))
-            .clicked()
-        {
-            out.push(Cmd::LoadSubtitles);
-        }
+    ui.add_space(6.0);
+    let text = tr!("Load from a file…", "Загрузить из файла…");
+    let tip = if audio {
+        tr!(
+            "Sound from a file of its own (MKA, AC3, DTS, …), such as a dubbing",
+            "Звук из отдельного файла (MKA, AC3, DTS, …), например озвучка"
+        )
+    } else {
+        tr!(
+            "Subtitles from a file of their own (SRT, ASS, …)",
+            "Субтитры из отдельного файла (SRT, ASS, …)"
+        )
+    };
+    if super::picture::icon_button(ui, icons::open, text, None, |b| b)
+        .on_hover_text(tip)
+        .clicked()
+    {
+        out.push(if audio {
+            Cmd::LoadAudio
+        } else {
+            Cmd::LoadSubtitles
+        });
     }
 }
 
@@ -377,15 +387,17 @@ pub fn menus(ui: &mut Ui, all: &[Track], mute: bool, out: &mut Vec<Cmd>) {
                     ui.close();
                 }
             }
-            if kind == Kind::Sub {
-                ui.separator();
-                if ui
-                    .button(tr!("Load from a file…", "Загрузить из файла…"))
-                    .clicked()
-                {
-                    out.push(Cmd::LoadSubtitles);
-                    ui.close();
-                }
+            ui.separator();
+            if ui
+                .button(tr!("Load from a file…", "Загрузить из файла…"))
+                .clicked()
+            {
+                out.push(if kind == Kind::Audio {
+                    Cmd::LoadAudio
+                } else {
+                    Cmd::LoadSubtitles
+                });
+                ui.close();
             }
         });
     }

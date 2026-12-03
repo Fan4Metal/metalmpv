@@ -116,6 +116,8 @@ pub enum Cmd {
     SelectSub(Option<i64>),
     /// Subtitles from a file of their own.
     LoadSubtitles,
+    /// Sound from a file of its own, as an audio track.
+    LoadAudio,
     /// Go to the start of chapter `n` (from 0).
     Chapter(usize),
     /// Show or hide the chapter marks on the seek bar.

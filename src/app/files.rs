@@ -396,11 +396,28 @@ impl App {
         };
         sub_style.push(("sub-ass-override", ass.to_owned()));
         let audio = tracks::selected(&state.tracks, Kind::Audio);
+        // A sound file of its own: loaded alone after the file's tracks.
+        let audio_file = audio
+            .filter(|t| t.external)
+            .and_then(|t| t.external_filename.as_deref())
+            .map(PathBuf::from);
+        let audio_id = match &audio_file {
+            Some(_) => Some(
+                state
+                    .tracks
+                    .iter()
+                    .filter(|t| t.kind == Kind::Audio && !t.external)
+                    .count() as i64
+                    + 1,
+            ),
+            None => audio.map(|t| t.id),
+        };
         let stretch = ui::clip::Stretch {
             input: input.to_path_buf(),
             from,
             to,
-            audio: audio.map(|t| t.id),
+            audio: audio_id,
+            audio_file,
             channels: audio.and_then(|t| t.channels),
             subs,
             sub_style,
@@ -444,6 +461,13 @@ impl App {
                     self.add_subtitles(&path);
                 } else {
                     log::info!("subtitles for {} dropped: it plays no more", file.display());
+                }
+            }
+            Ask::Audio(file) => {
+                if !self.state_idle() && self.playlist.current_path() == Some(file.as_path()) {
+                    self.add_audio(&path);
+                } else {
+                    log::info!("sound for {} dropped: it plays no more", file.display());
                 }
             }
             Ask::SavePlaylist => {
@@ -542,6 +566,26 @@ impl App {
         self.ask(ctx, Ask::Subtitles(file), make, dialog::pick_file);
     }
 
+    /// Ask for a sound file to play as an audio track of the playing file.
+    pub(super) fn pick_audio(&mut self, ctx: &egui::Context) {
+        let Some(file) = self.playlist.current_path().filter(|_| !self.state_idle()) else {
+            return;
+        };
+        let file = file.to_path_buf();
+        let dir = self.current_folder();
+        let make = move || {
+            let dialog = rfd::FileDialog::new()
+                .set_title(tr!("Load an audio track", "Загрузить звуковую дорожку"))
+                .add_filter(tr!("Sound", "Звук"), tracks::AUDIO_EXTENSIONS)
+                .add_filter(tr!("All files", "Все файлы"), &["*"]);
+            match dir {
+                Some(dir) => dialog.set_directory(dir),
+                None => dialog,
+            }
+        };
+        self.ask(ctx, Ask::Audio(file), make, dialog::pick_file);
+    }
+
     /// Ask for the folder Save the frame writes to.
     pub(super) fn pick_frames_folder(&mut self, ctx: &egui::Context) {
         let dir = self.settings.frames_dir();
@@ -614,11 +658,58 @@ impl App {
         }
     }
 
+    /// Play the sound of `path` as an audio track of the file playing.
+    pub(super) fn add_audio(&mut self, path: &Path) {
+        if let Some(player) = &mut self.player {
+            player.add_audio(path);
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.osd.show(Osd::Track {
+                audio: true,
+                now: Some(name),
+            });
+        }
+    }
+
     /// Size the window so that its video area shows `picture` pixels,
     /// keeping its centre and staying on the monitor's work area (a
     /// picture too big for it is scaled down); a maximized window is
     /// restored first. In fullscreen, fullscreen ends and the window is
     /// sized in the next frame (`pending_picture`).
+    /// While files are dragged over the window: whether they are all sound
+    /// files that could be audio tracks of the video playing.
+    pub(super) fn can_audio_drop(&self, files: &[egui::HoveredFile], state: &State) -> bool {
+        // A picture of its own, not a song's cover.
+        let video = state
+            .tracks
+            .iter()
+            .any(|t| t.kind == Kind::Video && !t.albumart);
+        !files.is_empty()
+            && !state.idle
+            && video
+            && self.player.is_some()
+            && files
+                .iter()
+                .all(|f| f.path.as_deref().is_some_and(tracks::is_audio_file))
+    }
+
+    /// Files dropped where loading them as audio tracks was offered: each
+    /// loaded, the last one playing. Whether they were.
+    pub(super) fn audio_dropped(&mut self, ctx: &egui::Context, dropped: &[PathBuf]) -> bool {
+        let Some(zone) = self.audio_drop.take() else {
+            return false;
+        };
+        if !self.drop_pointer(ctx).is_some_and(|p| zone.contains(p)) {
+            return false;
+        }
+        for file in dropped {
+            self.add_audio(file);
+        }
+        true
+    }
+
     /// Files dropped on a window: subtitle files dropped on a playing video
     /// go with it, the others are added to the playlist (opened when it is
     /// empty).
@@ -630,6 +721,14 @@ impl App {
                 self.add_subtitles(sub);
             }
         }
+        // Sound files dropped with a video while nothing played: its audio
+        // track, as the subtitles below, not entries of the playlist.
+        let (audio, media): (Vec<PathBuf>, Vec<PathBuf>) =
+            if state.idle && media.iter().any(|p| !tracks::is_audio_file(p)) {
+                media.into_iter().partition(|p| tracks::is_audio_file(p))
+            } else {
+                (Vec::new(), media)
+            };
         // Into an empty playlist as opened (the folder filled in when the
         // setting says so); else added to it, played if nothing plays.
         if media.is_empty() {
@@ -643,10 +742,14 @@ impl App {
         // Subtitles dropped with a video while nothing played: for the
         // video that starts, not entries of the playlist.
         if state.idle
-            && let Some(sub) = subs.into_iter().next()
             && let Some(player) = self.player.as_mut().filter(|p| p.loading())
         {
-            player.subtitles_once_loaded(sub);
+            if let Some(sub) = subs.into_iter().next() {
+                player.subtitles_once_loaded(sub);
+            }
+            if let Some(sound) = audio.into_iter().next() {
+                player.audio_once_loaded(sound);
+            }
         }
     }
 }

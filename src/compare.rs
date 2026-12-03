@@ -613,6 +613,7 @@ mod tests {
             audio: None,
             sub: None,
             sub_file: None,
+            audio_file: None,
         };
         b.load(Path::new(&b_path), None, Some(silent));
         let mut sync = Sync::default();

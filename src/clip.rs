@@ -147,6 +147,9 @@ pub struct Request {
     pub output: PathBuf,
     pub encode: Encode,
     pub audio: Option<i64>,
+    /// A sound file of its own playing: loaded alone, `audio` then being
+    /// its id after the file's own audio tracks.
+    pub audio_file: Option<PathBuf>,
     pub channels: Option<i64>,
     pub subs: Subs,
     pub sub_style: Vec<(&'static str, String)>,
@@ -266,6 +269,18 @@ pub fn part_of(output: &Path) -> PathBuf {
     output.with_file_name(format!("{stem}.part.{extension}"))
 }
 
+/// `path` as an item of mpv's `sub-files` or `audio-files`: those lists are
+/// cut at `;` (and their `-append` forms are refused as options), so a path
+/// with one goes by its short name.
+fn list_item(path: &Path) -> String {
+    let path = if path.to_string_lossy().contains(';') {
+        crate::win::short_path(path).unwrap_or_else(|| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    path.to_string_lossy().into_owned()
+}
+
 /// Do `request` on this thread into `into`; `progress` in thousandths.
 fn run(
     request: &Request,
@@ -279,6 +294,9 @@ fn run(
     let track = |id: Option<i64>| id.map_or("no".to_owned(), |id| id.to_string());
     let mut options = quiet();
     options.push(("aid", track(request.audio)));
+    if let Some(file) = &request.audio_file {
+        options.push(("audio-files", list_item(file)));
+    }
     let encode = request.encode;
     let (codec, codec_options) = encode.encoder();
     options.extend([
@@ -296,14 +314,7 @@ fn run(
     let sid = match &request.subs {
         Subs::Own(id) if encode.burn_subs => Some(*id),
         Subs::File { path, embedded } if encode.burn_subs => {
-            // `sub-files` is a list cut at `;` (and `sub-files-append` is
-            // refused as an option): a path with one goes by its short name.
-            let path = if path.to_string_lossy().contains(';') {
-                crate::win::short_path(path).unwrap_or_else(|| path.clone())
-            } else {
-                path.clone()
-            };
-            options.push(("sub-files", path.to_string_lossy().into_owned()));
+            options.push(("sub-files", list_item(path)));
             Some(embedded + 1)
         }
         _ => None,
@@ -609,6 +620,7 @@ mod tests {
             output: output.to_path_buf(),
             encode,
             audio: Some(1),
+            audio_file: None,
             channels: Some(2),
             subs,
             sub_style: crate::sub_style::SubStyle::default().options().to_vec(),
@@ -707,6 +719,25 @@ mod tests {
         let (top, bottom) = (differ(0..h / 4), differ(h * 3 / 4..h));
         println!("burnt in: the top differs by {top:.2}, the bottom by {bottom:.2}");
         assert!(bottom > top * 2.0 + 1.0, "no subtitles burnt in");
+        // Sound of a file of its own: the sample MP3 (mono) in place of the
+        // video's stereo track, its id after the video's own sound.
+        use crate::tracks::Kind;
+        let own = tracks_of(Path::new(&sample));
+        let dubbed = dir.join("dubbed.mp4");
+        let mut with_sound = request(&dubbed, Encode::default(), Subs::None);
+        with_sound.audio = Some(crate::tracks::of_kind(&own, Kind::Audio).len() as i64 + 1);
+        with_sound.audio_file = Some(crate::samples::mp3().into());
+        with_sound.channels = Some(1);
+        run(&with_sound, &dubbed, &progress, &cancel, &|| {}).unwrap();
+        let tracks = tracks_of(&dubbed);
+        let sound = crate::tracks::of_kind(&tracks, Kind::Audio);
+        assert_eq!(sound.len(), 1, "{tracks:?}");
+        assert_eq!(
+            sound[0].channels,
+            Some(1),
+            "not the sound file's: {:?}",
+            sound[0]
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -754,6 +785,11 @@ mod tests {
 
     /// How many subtitle tracks `path` has of its own.
     fn embedded_subs(path: &Path) -> i64 {
+        crate::tracks::of_kind(&tracks_of(path), crate::tracks::Kind::Sub).len() as i64
+    }
+
+    /// The tracks `path` has of its own.
+    fn tracks_of(path: &Path) -> Vec<crate::tracks::Track> {
         let api = sys::api().unwrap();
         let mut mpv = Mpv::new(
             api,
@@ -773,16 +809,14 @@ mod tests {
                 match event {
                     Event::FileLoaded => mpv.get(1, "track-list", sys::MPV_FORMAT_NODE),
                     Event::Property { id: 1, value } => {
-                        let tracks = crate::tracks::from_value(&value);
-                        return crate::tracks::of_kind(&tracks, crate::tracks::Kind::Sub).len()
-                            as i64;
+                        return crate::tracks::from_value(&value);
                     }
                     _ => {}
                 }
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        0
+        Vec::new()
     }
 
     fn duration_of(path: &Path) -> Option<f64> {

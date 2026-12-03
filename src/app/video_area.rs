@@ -170,9 +170,12 @@ impl App {
             .at_pointer_fixed()
             .show(|ui| context_menu(ui, state, playlist_visible, chapter_marks, marks, cmds));
         // Subtitles alone over a playing file are added to it (`drop_files`).
-        // One video over a playing one: a second zone compares them.
+        // One video over a playing one: a second zone compares them; sound
+        // files over a playing video: a second zone loads them as its audio
+        // tracks.
         let hovered = ui.input(|i| i.raw.hovered_files.clone());
         self.compare_drop = None;
+        self.audio_drop = None;
         if !hovered.is_empty() {
             let only_subtitles = !state.idle
                 && hovered
@@ -193,13 +196,14 @@ impl App {
             };
             let area = rect.shrink(12.0);
             let painter = ui.painter();
-            if self.can_compare_drop(&hovered, state) {
+            let as_audio = self.can_audio_drop(&hovered, state);
+            if as_audio || self.can_compare_drop(&hovered, state) {
                 // egui's pointer stands still while a file is dragged: the
                 // zone under it is looked for meanwhile.
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(30));
                 const GAP: f32 = 12.0;
-                let (add, compare) = if area.width() >= area.height() {
+                let (add, second) = if area.width() >= area.height() {
                     let mid = area.center().x;
                     (
                         area.with_max_x(mid - GAP / 2.0),
@@ -212,18 +216,29 @@ impl App {
                         area.with_min_y(mid + GAP / 2.0),
                     )
                 };
-                let on_compare = self
+                let on_second = self
                     .drop_pointer(ui.ctx())
-                    .is_some_and(|p| compare.contains(p));
+                    .is_some_and(|p| second.contains(p));
                 let a = self
                     .playlist
                     .current_path()
                     .map(|p| self.playlist.title(p))
                     .unwrap_or_default();
-                drop_zone(painter, add, text, None, !on_compare);
-                let compare_text = tr!("Drop to compare with", "Отпустите, чтобы сравнить с");
-                drop_zone(painter, compare, compare_text, Some(&a), on_compare);
-                self.compare_drop = Some(compare);
+                drop_zone(painter, add, text, None, !on_second);
+                let second_text = if as_audio {
+                    tr!(
+                        "Drop to add the sound to",
+                        "Отпустите, чтобы добавить звук к"
+                    )
+                } else {
+                    tr!("Drop to compare with", "Отпустите, чтобы сравнить с")
+                };
+                drop_zone(painter, second, second_text, Some(&a), on_second);
+                if as_audio {
+                    self.audio_drop = Some(second);
+                } else {
+                    self.compare_drop = Some(second);
+                }
             } else {
                 drop_zone(painter, area, text, None, true);
             }

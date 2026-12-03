@@ -397,6 +397,7 @@ impl App {
             Cmd::SelectAudio(id) => self.select_track(Kind::Audio, Some(id)),
             Cmd::SelectSub(id) => self.select_track(Kind::Sub, id),
             Cmd::LoadSubtitles => self.pick_subtitles(ctx),
+            Cmd::LoadAudio => self.pick_audio(ctx),
             Cmd::Minimize => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
             Cmd::ToggleMaximize => {
                 if !frameless::is_fullscreen(ctx) {

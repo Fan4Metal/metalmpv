@@ -865,8 +865,11 @@ pub struct Player {
     /// A new file starts without subtitles (`tracks::SubMode::Off`).
     subs_off: bool,
     /// Subtitles of a file of their own remembered for the file loading,
-    /// chosen once its tracks are known (`select_sub_file`).
+    /// chosen once its tracks are known (`select_track_files`).
     sub_file: Option<PathBuf>,
+    /// A sound file of its own remembered for the file loading, as
+    /// `sub_file`; the file starts without sound until it is chosen.
+    audio_file: Option<PathBuf>,
     last_seek: Option<SeekMark>,
     /// The audio filters mpv has, and those before the last change
     /// ([`Player::resync_audio`]).
@@ -915,6 +918,7 @@ impl Player {
             hdr_target: None,
             subs_off: false,
             sub_file: None,
+            audio_file: None,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -975,6 +979,7 @@ impl Player {
             hdr_target: None,
             subs_off: false,
             sub_file: None,
+            audio_file: None,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -1256,34 +1261,48 @@ impl Player {
                 format!("поток не открылся за {seconds} с")
             )));
         }
-        self.select_sub_file();
+        self.select_track_files();
         out
     }
 
-    /// Once the file loaded with remembered subtitles of a file of their
-    /// own has its tracks: those subtitles, found by their file among the
-    /// tracks mpv loaded itself, else loaded; nothing if the file is gone.
-    fn select_sub_file(&mut self) {
+    /// Once the file loaded with remembered subtitles or sound of a file of
+    /// their own has its tracks: those, found by their file among the
+    /// tracks mpv loaded itself, else loaded. Subtitles that are gone are
+    /// left off; sound that is gone gives mpv's choice of the file's own.
+    fn select_track_files(&mut self) {
         if self.loading() || self.state.tracks.is_empty() {
             return;
         }
-        let Some(file) = self.sub_file.take() else {
-            return;
-        };
-        let key = crate::resume::key(&file);
-        let loaded = self.state.tracks.iter().find(|t| {
-            t.kind == Kind::Sub
-                && t.external_filename
-                    .as_deref()
-                    .is_some_and(|f| crate::resume::key(Path::new(f)) == key)
-        });
-        match loaded {
-            Some(t) => {
-                let id = t.id;
-                self.select_track(Kind::Sub, Some(id));
+        for kind in [Kind::Sub, Kind::Audio] {
+            let slot = match kind {
+                Kind::Sub => &mut self.sub_file,
+                _ => &mut self.audio_file,
+            };
+            let Some(file) = slot.take() else {
+                continue;
+            };
+            let key = crate::resume::key(&file);
+            let loaded = self.state.tracks.iter().find(|t| {
+                t.kind == kind
+                    && t.external_filename
+                        .as_deref()
+                        .is_some_and(|f| crate::resume::key(Path::new(f)) == key)
+            });
+            match (loaded, kind) {
+                (Some(t), _) => {
+                    let id = t.id;
+                    self.select_track(kind, Some(id));
+                }
+                (None, Kind::Sub) if file.is_file() => self.add_subtitles(&file),
+                (None, Kind::Sub) => {
+                    log::info!("remembered subtitles {} are gone", file.display())
+                }
+                (None, _) if file.is_file() => self.add_audio(&file),
+                (None, _) => {
+                    log::info!("remembered sound {} is gone", file.display());
+                    self.mpv.set("aid", &Value::Str("auto".into()));
+                }
             }
-            None if file.is_file() => self.add_subtitles(&file),
-            None => log::info!("remembered subtitles {} are gone", file.display()),
         }
     }
 
@@ -1360,13 +1379,15 @@ impl Player {
         // option too, and the next file would start with that track number
         // (or none) instead of mpv's choice.
         self.sub_file = None;
+        self.audio_file = None;
         match tracks {
             Some(t) => {
+                // Subtitles or sound of a file of their own: none until
+                // they are found among the tracks or loaded.
                 options.push(format!("aid={}", id(t.audio)));
-                // Subtitles of a file of their own: none until they are
-                // found among the tracks or loaded.
                 options.push(format!("sid={}", id(t.sub)));
                 self.sub_file = t.sub_file;
+                self.audio_file = t.audio_file;
             }
             None => {
                 let sid = if self.subs_off { "no" } else { "auto" };
@@ -1840,6 +1861,18 @@ impl Player {
         self.mpv
             .command(0, &["sub-add", &path.to_string_lossy(), "select"]);
     }
+
+    /// Load the sound of file `path` as an audio track and play it.
+    pub fn add_audio(&mut self, path: &Path) {
+        self.mpv
+            .command(0, &["audio-add", &path.to_string_lossy(), "select"]);
+    }
+
+    /// Play the sound of `file` in the file loading, once its tracks are in
+    /// (dropped with it).
+    pub fn audio_once_loaded(&mut self, file: PathBuf) {
+        self.audio_file = Some(file);
+    }
 }
 
 #[cfg(test)]
@@ -2040,6 +2073,7 @@ mod tests {
             hdr_target: None,
             subs_off: false,
             sub_file: None,
+            audio_file: None,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2133,6 +2167,7 @@ mod tests {
             hdr_target: None,
             subs_off: false,
             sub_file: None,
+            audio_file: None,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2266,6 +2301,7 @@ mod tests {
                 hdr_target: None,
                 subs_off: false,
                 sub_file: None,
+                audio_file: None,
                 last_seek: None,
                 data_end_at: None,
                 ran_out_at: None,
@@ -2350,6 +2386,7 @@ mod tests {
             hdr_target: None,
             subs_off: false,
             sub_file: None,
+            audio_file: None,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2430,6 +2467,7 @@ mod tests {
             hdr_target: None,
             subs_off: false,
             sub_file: None,
+            audio_file: None,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2589,6 +2627,7 @@ mod tests {
             hdr_target: None,
             subs_off: false,
             sub_file: None,
+            audio_file: None,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2597,6 +2636,12 @@ mod tests {
         };
         observe_all(&player.mpv);
         let chosen = |player: &mut Player, prefs: tracks::TrackPrefs| {
+            // The sample MP3 beside the sample video would be loaded as a
+            // dubbing, played before the languages.
+            let prefs = tracks::TrackPrefs {
+                audio_auto: tracks::AutoLoad::Off,
+                ..prefs
+            };
             player.set_track_prefs(&prefs);
             player.load(Path::new(&sample), None, None);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -2643,6 +2688,111 @@ mod tests {
     }
 
     /// A track chosen in one file is not carried to the next:
+    /// Sound files of their own: a dubbing in `Rus Sound` named after the
+    /// video loaded with it and played first, one loaded by hand, and one
+    /// remembered by its file, chosen once the tracks are in.
+    /// `cargo test external_audio_tracks -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs vendor/libmpv, the sample video and the sample MP3"]
+    fn external_audio_tracks() {
+        let dir = std::env::temp_dir().join(format!("metalmpv_audio_{}", std::process::id()));
+        let dub = dir.join("Rus Sound").join("Film.RUS.mp3");
+        let extra = dir.join("extra.mp3");
+        let film = dir.join("Film.mkv");
+        std::fs::create_dir_all(dub.parent().unwrap()).unwrap();
+        std::fs::copy(crate::samples::video(), &film).unwrap();
+        std::fs::copy(crate::samples::mp3(), &dub).unwrap();
+        std::fs::copy(crate::samples::mp3(), &extra).unwrap();
+        let mut player = Player::headless();
+        player.set_track_prefs(&tracks::TrackPrefs::default());
+        let wait = |player: &mut Player, until: &dyn Fn(&State) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                player.poll();
+                if until(&player.state) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            false
+        };
+        let playing = |file: &Path| {
+            let key = crate::resume::key(file);
+            move |s: &State| {
+                tracks::selected(&s.tracks, Kind::Audio).is_some_and(|t| {
+                    t.external
+                        && t.external_filename
+                            .as_deref()
+                            .is_some_and(|f| crate::resume::key(Path::new(f)) == key)
+                })
+            }
+        };
+        let embedded = |s: &State| {
+            s.tracks
+                .iter()
+                .filter(|t| t.kind == Kind::Audio && !t.external)
+                .count()
+        };
+        // Loaded with the video, from its Rus Sound folder, and played.
+        player.load(&film, None, None);
+        assert!(
+            wait(&mut player, &playing(&dub)),
+            "the dubbing beside the video"
+        );
+        for t in tracks::of_kind(&player.state.tracks, Kind::Audio) {
+            eprintln!("{} {} [{}]", t.id, t.name_in(crate::i18n::Lang::En, 1), {
+                t.details_in(crate::i18n::Lang::En)
+            });
+        }
+        // One loaded by hand plays at once.
+        player.add_audio(&extra);
+        assert!(
+            wait(&mut player, &playing(&extra)),
+            "the file loaded by hand"
+        );
+        // Remembered by its file: found among the tracks mpv loads itself,
+        // and loaded when it is not one of them.
+        for file in [&dub, &extra] {
+            let remembered = Tracks {
+                audio: None,
+                sub: None,
+                sub_file: None,
+                audio_file: Some(file.clone()),
+            };
+            player.load(&film, None, Some(remembered));
+            assert!(
+                wait(&mut player, &playing(file)),
+                "remembered {}",
+                file.display()
+            );
+        }
+        // Gone: the file's own choice.
+        let remembered = Tracks {
+            audio: None,
+            sub: None,
+            sub_file: None,
+            audio_file: Some(dir.join("gone.mka")),
+        };
+        player.load(&film, None, Some(remembered));
+        let any_audio = |s: &State| tracks::selected(&s.tracks, Kind::Audio).is_some();
+        assert!(wait(&mut player, &any_audio), "a remembered file gone");
+        // Off: none loaded with the video.
+        player.set_track_prefs(&tracks::TrackPrefs {
+            audio_auto: tracks::AutoLoad::Off,
+            ..tracks::TrackPrefs::default()
+        });
+        player.load(&film, None, None);
+        assert!(wait(&mut player, &any_audio));
+        let tracks = &player.state.tracks;
+        assert_eq!(
+            tracks::of_kind(tracks, Kind::Audio).len(),
+            embedded(&player.state),
+            "a sound file loaded while off"
+        );
+        drop(player);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `cargo test tracks_start_afresh -- --ignored` (a video with sound in
     /// METALMPV_SAMPLE, or the repository's sample).
     #[test]
@@ -2675,6 +2825,7 @@ mod tests {
             hdr_target: None,
             subs_off: false,
             sub_file: None,
+            audio_file: None,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2715,6 +2866,7 @@ mod tests {
             audio: Some(1),
             sub: None,
             sub_file: Some(srt.clone()),
+            audio_file: None,
         };
         player.load(Path::new(&sample), None, Some(remembered));
         let shown = |s: &State| {
@@ -2794,6 +2946,7 @@ mod tests {
             hdr_target: None,
             subs_off: false,
             sub_file: None,
+            audio_file: None,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3027,6 +3180,7 @@ mod tests {
             hdr_target: None,
             subs_off: false,
             sub_file: None,
+            audio_file: None,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3424,6 +3578,7 @@ mod tests {
             hdr_target: None,
             subs_off: false,
             sub_file: None,
+            audio_file: None,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,

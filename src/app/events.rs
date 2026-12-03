@@ -358,8 +358,15 @@ impl App {
         };
         let choice = tracks::of_kind(&state.tracks, Kind::Audio).len() > 1
             || !tracks::of_kind(&state.tracks, Kind::Sub).is_empty();
+        // The audio id, or a sound file of its own by that file, as the
+        // subtitles' below.
         let audio = match tracks::selected(&state.tracks, Kind::Audio) {
-            Some(t) => Some(Some(t.id)),
+            Some(t) => Some(
+                match t.external_filename.as_deref().filter(|_| t.external) {
+                    Some(file) => (None, Some(PathBuf::from(file))),
+                    None => (Some(t.id), None),
+                },
+            ),
             // None of the file's audio tracks plays: mpv dropped it (the
             // device failed), as the sound cannot be turned off here; what
             // was kept before stays.
@@ -367,8 +374,8 @@ impl App {
                 .positions
                 .get(Path::new(path))
                 .and_then(|left| left.tracks.as_ref())
-                .map(|t| t.audio),
-            None => Some(None),
+                .map(|t| (t.audio, t.audio_file.clone())),
+            None => Some((None, None)),
         };
         let sub = tracks::selected(&state.tracks, Kind::Sub);
         // Subtitles of a file of their own by that file: their id changes.
@@ -379,10 +386,11 @@ impl App {
         let chosen = (tracks && choice)
             .then_some(audio)
             .flatten()
-            .map(|audio| Tracks {
+            .map(|(audio, audio_file)| Tracks {
                 audio,
                 sub: sub.filter(|_| sub_file.is_none()).map(|t| t.id),
                 sub_file,
+                audio_file,
             });
         let time = resume.then_some((time, duration));
         self.positions.remember(Path::new(path), time, chosen);

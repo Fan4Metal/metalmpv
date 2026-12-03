@@ -259,6 +259,9 @@ pub struct App {
     /// While a file is dragged over the window: where dropping it compares
     /// it with the file playing (points).
     compare_drop: Option<Rect>,
+    /// While sound files are dragged over a playing video: where dropping
+    /// them loads them as its audio tracks (points).
+    audio_drop: Option<Rect>,
     /// The playlist over the picture's right side in fullscreen (`L`, the
     /// middle button); closed when fullscreen ends.
     fullscreen_playlist: bool,
@@ -503,6 +506,7 @@ impl App {
             middle_press: false,
             pan_drag: None,
             compare_drop: None,
+            audio_drop: None,
             fullscreen_playlist: false,
             fullscreen_list_width: 0.0,
             picture_area: Rect::NOTHING,
@@ -857,7 +861,10 @@ impl eframe::App for App {
         let mut cmds = std::mem::take(&mut self.pending);
 
         let dropped = dropped_files(&ctx);
-        if !dropped.is_empty() && !self.compare_dropped(&ctx, &dropped) {
+        if !dropped.is_empty()
+            && !self.compare_dropped(&ctx, &dropped)
+            && !self.audio_dropped(&ctx, &dropped)
+        {
             self.drop_files(dropped, &state);
         }
 

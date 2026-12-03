@@ -22,6 +22,21 @@ pub fn is_subtitles(path: &std::path::Path) -> bool {
     })
 }
 
+/// Extensions of sound files loaded as a video's audio track: the file
+/// dialog's filter, and dropped files offered as one. A release's dubbing
+/// comes as MKA, AC3, E-AC3, DTS, TrueHD or AAC; music files too.
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mka", "ac3", "eac3", "ec3", "dts", "dtshd", "thd", "truehd", "mlp", "aac", "m4a", "mp3",
+    "mp2", "mpa", "flac", "ogg", "oga", "opus", "wav", "w64", "wv", "ape", "wma",
+];
+
+/// Whether `path` is a sound file by its extension ([`AUDIO_EXTENSIONS`]).
+pub fn is_audio_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| AUDIO_EXTENSIONS.iter().any(|s| s.eq_ignore_ascii_case(e)))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Kind {
     #[default]
@@ -109,7 +124,11 @@ pub fn from_value(list: &Value) -> Vec<Track> {
                 ff_index: t.get("ff-index").and_then(Value::int),
                 kind,
                 title: text("title"),
-                lang: text("lang"),
+                lang: text("lang").or_else(|| {
+                    text("external-filename")
+                        .filter(|_| flag("external"))
+                        .and_then(|f| lang_of_file_name(&f))
+                }),
                 codec: text("codec"),
                 channels: t.get("demux-channel-count").and_then(Value::int),
                 layout: text("demux-channels"),
@@ -150,6 +169,22 @@ pub fn from_value(list: &Value) -> Vec<Track> {
             })
         })
         .collect()
+}
+
+/// The language a track's file of its own names after the video's name
+/// (`Film.RUS.ac3`, `Film.en.forced.srt`): the last part between the dots
+/// that is a known code, as kept. mpv guessed none for `Film.RUS.mp3`.
+fn lang_of_file_name(file: &str) -> Option<String> {
+    let name = file.rsplit(['\\', '/']).next()?;
+    let parts: Vec<&str> = name.split('.').collect();
+    // Neither the name before the first dot nor the extension.
+    let inner = parts.get(1..parts.len().saturating_sub(1))?;
+    inner
+        .iter()
+        .rev()
+        .filter(|p| (2..=3).contains(&p.len()))
+        .find_map(|p| language_code(p))
+        .map(str::to_owned)
 }
 
 /// A track's `metadata` map without what says nothing new: the language
@@ -563,30 +598,37 @@ impl SubMode {
     }
 }
 
-/// Which subtitle files beside a video are loaded with it (mpv's
-/// `sub-auto`), there and in its `Subs`, `Subtitles` or `Sub` folder.
+/// Which subtitle or sound files beside a video are loaded with it (mpv's
+/// `sub-auto` and `audio-file-auto`), there and in the folders of
+/// [`SUB_FOLDERS`] or [`AUDIO_FOLDERS`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SubAuto {
-    /// The video's name exactly: `Film.srt`.
+pub enum AutoLoad {
+    /// The video's name exactly: `Film.srt`, `Film.mka`.
     #[default]
     Exact,
-    /// Names with the video's in them: `Film.rus.srt`, `Film.Forced.ass`.
+    /// Names with the video's in them: `Film.rus.srt`, `Film.Forced.ass`,
+    /// `Film.RUS.ac3`.
     Fuzzy,
-    /// Every subtitle file of the folder.
+    /// Every subtitle (sound) file of the folder.
     All,
     Off,
 }
 
-impl SubAuto {
-    pub const ALL: [SubAuto; 4] = [SubAuto::Exact, SubAuto::Fuzzy, SubAuto::All, SubAuto::Off];
+impl AutoLoad {
+    pub const ALL: [AutoLoad; 4] = [
+        AutoLoad::Exact,
+        AutoLoad::Fuzzy,
+        AutoLoad::All,
+        AutoLoad::Off,
+    ];
 
     /// The stored name, mpv's too (`no` for off).
     pub fn name(self) -> &'static str {
         match self {
-            SubAuto::Exact => "exact",
-            SubAuto::Fuzzy => "fuzzy",
-            SubAuto::All => "all",
-            SubAuto::Off => "off",
+            AutoLoad::Exact => "exact",
+            AutoLoad::Fuzzy => "fuzzy",
+            AutoLoad::All => "all",
+            AutoLoad::Off => "off",
         }
     }
 
@@ -596,31 +638,54 @@ impl SubAuto {
 
     pub fn label(self) -> &'static str {
         match self {
-            SubAuto::Exact => tr!("The same name", "С тем же именем"),
-            SubAuto::Fuzzy => tr!("Names with the video's", "С именем видео в названии"),
-            SubAuto::All => tr!("All in the folder", "Все в папке"),
-            SubAuto::Off => tr!("None", "Никакие"),
+            AutoLoad::Exact => tr!("The same name", "С тем же именем"),
+            AutoLoad::Fuzzy => tr!("Names with the video's", "С именем видео в названии"),
+            AutoLoad::All => tr!("All in the folder", "Все в папке"),
+            AutoLoad::Off => tr!("None", "Никакие"),
         }
     }
 
     fn option(self) -> &'static str {
         match self {
-            SubAuto::Off => "no",
+            AutoLoad::Off => "no",
             other => other.name(),
         }
     }
 }
 
+/// The folders beside a video searched for its subtitle files.
+const SUB_FOLDERS: &str = "Subs;Subtitles;Sub";
+
+/// The folders beside a video searched for its sound files: the usual
+/// names of a release's dubbing (`RUS Sound`; Windows ignores the case).
+const AUDIO_FOLDERS: &str = "Audio;Sound;Sounds;Rus Sound;Audio Rus;Звук";
+
 /// The tracks a file opened for the first time starts with: the sound's
 /// languages and the subtitles' (in order), which subtitles show, and the
-/// subtitle files loaded with it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// subtitle and sound files loaded with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackPrefs {
     /// Language codes as kept (`rus`), at most [`TrackPrefs::MAX`].
     pub audio: Vec<String>,
     pub sub_mode: SubMode,
     pub subs: Vec<String>,
-    pub sub_auto: SubAuto,
+    pub sub_auto: AutoLoad,
+    /// Sound files beside a video: a dubbing as a file of its own
+    /// (`Film.rus.mka`). mpv loads them only for a file with a picture, so
+    /// an album's tracks do not take each other in.
+    pub audio_auto: AutoLoad,
+}
+
+impl Default for TrackPrefs {
+    fn default() -> Self {
+        Self {
+            audio: Vec::new(),
+            sub_mode: SubMode::default(),
+            subs: Vec::new(),
+            sub_auto: AutoLoad::Exact,
+            audio_auto: AutoLoad::Fuzzy,
+        }
+    }
 }
 
 impl TrackPrefs {
@@ -654,7 +719,9 @@ impl TrackPrefs {
             ("subs-fallback", fallback.into()),
             ("subs-fallback-forced", forced.into()),
             ("sub-auto", self.sub_auto.option().into()),
-            ("sub-file-paths", "Subs;Subtitles;Sub".into()),
+            ("sub-file-paths", SUB_FOLDERS.into()),
+            ("audio-file-auto", self.audio_auto.option().into()),
+            ("audio-file-paths", AUDIO_FOLDERS.into()),
         ]
     }
 
@@ -750,7 +817,8 @@ mod tests {
             audio: TrackPrefs::languages_from("rus, en,xx,rus,ger,fre"),
             sub_mode: SubMode::Languages,
             subs: vec!["eng".into()],
-            sub_auto: SubAuto::Off,
+            sub_auto: AutoLoad::Off,
+            audio_auto: AutoLoad::All,
         };
         assert_eq!(prefs.audio, ["rus", "eng", "ger"]);
         let options = prefs.options();
@@ -759,6 +827,8 @@ mod tests {
         assert_eq!(get("slang"), "eng,en");
         assert_eq!(get("subs-fallback"), "no");
         assert_eq!(get("sub-auto"), "no");
+        assert_eq!(get("audio-file-auto"), "all");
+        assert!(get("audio-file-paths").split(';').any(|f| f == "Rus Sound"));
         let off = TrackPrefs {
             sub_mode: SubMode::Forced,
             ..TrackPrefs::default()
@@ -768,7 +838,31 @@ mod tests {
         assert_eq!(get("slang"), "");
         assert_eq!(get("subs-fallback-forced"), "always");
         assert_eq!(get("sub-auto"), "exact");
+        // A dubbing named after the video by default: `Film.RUS.ac3`.
+        assert_eq!(get("audio-file-auto"), "fuzzy");
+        assert!(is_audio_file(std::path::Path::new(
+            r"D:\Films\Rus Sound\Film.RUS.EAC3"
+        )));
+        assert!(!is_audio_file(std::path::Path::new(r"D:\Films\Film.mkv")));
         assert!(languages(Lang::Ru).contains(&("rus", "Русский")));
+    }
+
+    #[test]
+    fn languages_of_file_names() {
+        let lang = |f| lang_of_file_name(f);
+        assert_eq!(
+            lang(r"D:\Films\Rus Sound\Film.RUS.mp3").as_deref(),
+            Some("rus")
+        );
+        assert_eq!(
+            lang("D:/Films/Film.2010.en.forced.srt").as_deref(),
+            Some("eng")
+        );
+        assert_eq!(lang(r"D:\Films\Film.uk.mka").as_deref(), Some("ukr"));
+        // The name and the extension are not languages.
+        assert_eq!(lang(r"D:\Films\eng.mka"), None);
+        assert_eq!(lang(r"D:\Films\Film.mka"), None);
+        assert_eq!(lang(r"D:\Films\Film.Studio.mka"), None);
     }
 
     #[test]

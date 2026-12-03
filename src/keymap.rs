@@ -325,6 +325,7 @@ actions! {
     NextSubs "next_subs" Sound Cmd::CycleSubs, [Chord::key(Key::S), Chord::key(Key::J)];
     SubsOnOff "subs_on_off" Sound Cmd::ToggleSubs, [Chord::key(Key::V)];
     LoadSubs "load_subs" Sound Cmd::LoadSubtitles, [];
+    LoadAudio "load_audio" Sound Cmd::LoadAudio, [];
     SubsLater "subs_later" Sound Cmd::SubDelay(1.0), [Chord::shift(Key::Period)];
     SubsEarlier "subs_earlier" Sound Cmd::SubDelay(-1.0), [Chord::shift(Key::Comma)];
     SubsInSync "subs_in_sync" Sound Cmd::SubDelay(0.0), [Chord::shift(Key::Num0)];
@@ -502,6 +503,10 @@ impl Action {
             ),
             Action::SubsOnOff => tr!("Subtitles off / on", "Субтитры выкл. / вкл."),
             Action::LoadSubs => tr!("Load subtitles from a file", "Загрузить субтитры из файла"),
+            Action::LoadAudio => tr!(
+                "Load an audio track from a file",
+                "Загрузить звуковую дорожку из файла"
+            ),
             Action::SubsLater => tr!("Subtitles later by 100 ms", "Субтитры позже на 100 мс"),
             Action::SubsEarlier => tr!("Subtitles earlier by 100 ms", "Субтитры раньше на 100 мс"),
             Action::SubsInSync => tr!("Subtitles as they were", "Субтитры как были"),

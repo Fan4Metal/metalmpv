@@ -34,12 +34,14 @@ const CAPACITY: usize = 500;
 /// off); subtitles of a file of their own by that file (`sub_file`, `sub`
 /// then `None`): their id is their place among the files loaded, which
 /// another subtitle file in the folder changes, and one loaded by hand is
-/// not there the next time.
+/// not there the next time. A sound file of its own likewise (`audio_file`,
+/// `audio` then `None`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tracks {
     pub audio: Option<i64>,
     pub sub: Option<i64>,
     pub sub_file: Option<PathBuf>,
+    pub audio_file: Option<PathBuf>,
 }
 
 /// What is kept of a file.
@@ -165,20 +167,29 @@ impl Positions {
                     [time, audio, sub, duration, path] => (time, (audio, sub), duration, path),
                     _ => return None,
                 };
+                // A file of its own: `@path` in place of the id.
+                let file = |s: &str| {
+                    s.strip_prefix('@')
+                        .filter(|f| !f.is_empty())
+                        .map(PathBuf::from)
+                };
                 let tracks = match tracks {
                     ("-", "-") => None,
-                    (audio, sub) => Some(match sub.strip_prefix('@') {
-                        Some(file) if !file.is_empty() => Tracks {
-                            audio: id(audio)?,
-                            sub: None,
-                            sub_file: Some(PathBuf::from(file)),
-                        },
-                        _ => Tracks {
-                            audio: id(audio)?,
-                            sub: id(sub)?,
-                            sub_file: None,
-                        },
-                    }),
+                    (audio, sub) => {
+                        let (audio_file, sub_file) = (file(audio), file(sub));
+                        Some(Tracks {
+                            audio: match audio_file {
+                                Some(_) => None,
+                                None => id(audio)?,
+                            },
+                            sub: match sub_file {
+                                Some(_) => None,
+                                None => id(sub)?,
+                            },
+                            sub_file,
+                            audio_file,
+                        })
+                    }
                 };
                 let seconds = |s: &str| match s {
                     "-" => Some(None),
@@ -267,11 +278,12 @@ fn line(path: &Path, left: &Left) -> String {
         None => "-".into(),
     };
     let duration = left.duration.map_or("-".into(), |d| format!("{d:.1}"));
+    let file = |f: &PathBuf| format!("@{}", f.display());
     let (audio, sub) = match &left.tracks {
-        Some(t) => match &t.sub_file {
-            Some(file) => (id(t.audio), format!("@{}", file.display())),
-            None => (id(t.audio), id(t.sub)),
-        },
+        Some(t) => (
+            t.audio_file.as_ref().map_or_else(|| id(t.audio), file),
+            t.sub_file.as_ref().map_or_else(|| id(t.sub), file),
+        ),
         None => ("-".into(), "-".into()),
     };
     format!("{time}\t{audio}\t{sub}\t{duration}\t{}", path.display())
@@ -318,6 +330,7 @@ mod tests {
             audio: Some(3),
             sub: None,
             sub_file: None,
+            audio_file: None,
         };
         // Watched to the end: the tracks stay, the position does not.
         p.remember(film, Some((8590.0, 8600.0)), Some(tracks.clone()));
@@ -337,6 +350,7 @@ mod tests {
             audio: Some(1),
             sub: None,
             sub_file: Some(PathBuf::from(r"D:\Films\Subs\Brazil.en.srt")),
+            audio_file: None,
         };
         p.remember(film, Some((600.0, 8600.0)), Some(srt.clone()));
         assert_eq!(
@@ -345,6 +359,31 @@ mod tests {
         );
         let back = Positions::parse(&p.to_text());
         assert_eq!(back.get(film).unwrap().tracks, Some(srt));
+        // A sound file of its own, by that file, with either subtitles.
+        let mka = Tracks {
+            audio: None,
+            sub: Some(2),
+            sub_file: None,
+            audio_file: Some(PathBuf::from(r"D:\Films\Rus Sound\Brazil.rus.mka")),
+        };
+        p.remember(film, Some((600.0, 8600.0)), Some(mka.clone()));
+        assert_eq!(
+            p.to_text(),
+            "600.0\t@D:\\Films\\Rus Sound\\Brazil.rus.mka\t2\t8600.0\tD:\\Films\\Brazil.mkv"
+        );
+        let back = Positions::parse(&p.to_text());
+        assert_eq!(back.get(film).unwrap().tracks, Some(mka));
+        let both = Positions::parse("600.0\t@D:\\a.mka\t@D:\\a.srt\t8600.0\tD:\\a.mkv");
+        let tracks = both.get(Path::new(r"D:\a.mkv")).unwrap().tracks.clone();
+        assert_eq!(
+            tracks,
+            Some(Tracks {
+                audio: None,
+                sub: None,
+                sub_file: Some(PathBuf::from(r"D:\a.srt")),
+                audio_file: Some(PathBuf::from(r"D:\a.mka")),
+            })
+        );
     }
 
     #[test]
@@ -355,6 +394,7 @@ mod tests {
                 audio: Some(2),
                 sub: Some(1),
                 sub_file: None,
+                audio_file: None,
             });
             p.remember(
                 Path::new(&format!(r"D:\{i}.mkv")),
@@ -396,6 +436,7 @@ mod tests {
                             audio: Some(2),
                             sub: None,
                             sub_file: None,
+                            audio_file: None,
                         }),
                         ..Left::default()
                     }

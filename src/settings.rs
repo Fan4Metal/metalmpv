@@ -66,6 +66,7 @@ const AUDIO_LANGUAGES: &str = "audio_languages";
 const SUB_MODE: &str = "sub_mode";
 const SUB_LANGUAGES: &str = "sub_languages";
 const SUB_AUTO: &str = "sub_auto";
+const AUDIO_AUTO: &str = "audio_auto";
 const KEYS: &str = "keys";
 const ACCENT: &str = "accent";
 const THEME: &str = "theme";
@@ -1030,8 +1031,12 @@ impl Settings {
                     .unwrap_or_default(),
                 sub_auto: get(SUB_AUTO)
                     .as_deref()
-                    .and_then(crate::tracks::SubAuto::from_name)
-                    .unwrap_or_default(),
+                    .and_then(crate::tracks::AutoLoad::from_name)
+                    .unwrap_or(d.track_prefs.sub_auto),
+                audio_auto: get(AUDIO_AUTO)
+                    .as_deref()
+                    .and_then(crate::tracks::AutoLoad::from_name)
+                    .unwrap_or(d.track_prefs.audio_auto),
             },
             keep_adjust: flag(KEEP_ADJUST, d.keep_adjust),
             navigator: flag(NAVIGATOR, d.navigator),
@@ -1182,6 +1187,7 @@ impl Settings {
         storage.set_string(SUB_MODE, prefs.sub_mode.name().into());
         storage.set_string(SUB_LANGUAGES, prefs.subs.join(","));
         storage.set_string(SUB_AUTO, prefs.sub_auto.name().into());
+        storage.set_string(AUDIO_AUTO, prefs.audio_auto.name().into());
         storage.set_string(KEYS, self.keys.to_setting());
         storage.set_string(THEME, self.theme.name().to_owned());
         storage.set_string(ACCENT, self.accent.name());
@@ -1481,7 +1487,8 @@ mod tests {
                 audio: vec!["rus".into(), "eng".into()],
                 sub_mode: crate::tracks::SubMode::Languages,
                 subs: vec!["eng".into()],
-                sub_auto: crate::tracks::SubAuto::All,
+                sub_auto: crate::tracks::AutoLoad::All,
+                audio_auto: crate::tracks::AutoLoad::Off,
             },
             keep_adjust: true,
             adjust: crate::adjust::Adjust {

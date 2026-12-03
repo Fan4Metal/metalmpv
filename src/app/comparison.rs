@@ -220,6 +220,7 @@ impl App {
             audio: None,
             sub: None,
             sub_file: None,
+            audio_file: None,
         };
         player.load(&request.b, start, Some(tracks));
         log::debug!(
@@ -766,10 +767,9 @@ impl App {
         !state.idle
             && state.video().is_some()
             && self.player.is_some()
-            && file
-                .path
-                .as_deref()
-                .is_some_and(|p| playlist::is_media(p) && !tracks::is_subtitles(p))
+            && file.path.as_deref().is_some_and(|p| {
+                playlist::is_media(p) && !tracks::is_subtitles(p) && !tracks::is_audio_file(p)
+            })
     }
 
     /// The pointer in the window's client area in points, while a file is
