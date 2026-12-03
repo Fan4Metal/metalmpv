@@ -20,6 +20,7 @@ mod cover;
 mod dialog;
 mod dock;
 mod ebml;
+mod editions;
 mod filetypes;
 mod fonts;
 mod format;

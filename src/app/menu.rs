@@ -105,6 +105,7 @@ pub(super) fn context_menu(
     ui.separator();
     crate::ui::tracks::menus(ui, &state.tracks, state.mute, &mut menu_cmds);
     chapters_menu(ui, state, chapter_marks, &mut menu_cmds);
+    editions_menu(ui, state, &mut menu_cmds);
     ui.separator();
     item(ui, tr!("Settings…", "Настройки…").into(), Cmd::Settings);
     item(ui, tr!("About", "О программе").into(), Cmd::About);
@@ -524,6 +525,37 @@ pub(super) fn zoom_menu(ui: &mut egui::Ui, state: &State, fill: bool, out: &mut 
             fill,
             Cmd::ToggleFill,
         );
+    });
+}
+
+/// The titles of a disc (a file's editions), the one playing marked, when
+/// there is more than one to choose (`editions::listed`); a click plays
+/// one from its start.
+pub(super) fn editions_menu(ui: &mut egui::Ui, state: &State, out: &mut Vec<Cmd>) {
+    let listed = crate::editions::listed(&state.editions, state.edition);
+    if state.idle || listed.is_empty() {
+        return;
+    }
+    let title = if crate::editions::of_disc(&state.editions) {
+        tr!("Titles", "Титулы")
+    } else {
+        tr!("Editions", "Редакции")
+    };
+    let lang = crate::i18n::lang();
+    ui.menu_button(title, |ui| {
+        egui::ScrollArea::vertical()
+            .max_height(420.0)
+            .show(ui, |ui| {
+                for e in listed {
+                    if ui
+                        .radio(state.edition == Some(e.id), e.label_in(lang))
+                        .clicked()
+                    {
+                        out.push(Cmd::Edition(e.id));
+                        ui.close();
+                    }
+                }
+            });
     });
 }
 

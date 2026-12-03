@@ -294,9 +294,12 @@ impl App {
             self.thumbs = None;
             return;
         };
+        let mut picture = self.picture_options();
+        // The title of a disc playing, not mpv's choice.
+        picture.extend(state.edition_option());
         let request = crate::thumbs::Request {
             input,
-            picture: self.picture_options(),
+            picture,
             size: (crate::thumbs::SIZE * self.ppp).round() as u32,
         };
         if !self

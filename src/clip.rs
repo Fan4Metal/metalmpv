@@ -157,6 +157,9 @@ pub struct Request {
     pub sub_delay: f64,
     /// mpv's `deinterlace`.
     pub deinterlace: &'static str,
+    /// mpv's `edition` playing (a disc's title): the core would start with
+    /// mpv's choice.
+    pub edition: Option<String>,
 }
 
 /// Why a stretch was not saved.
@@ -296,6 +299,9 @@ fn run(
     options.push(("aid", track(request.audio)));
     if let Some(file) = &request.audio_file {
         options.push(("audio-files", list_item(file)));
+    }
+    if let Some(edition) = &request.edition {
+        options.push(("edition", edition.clone()));
     }
     let encode = request.encode;
     let (codec, codec_options) = encode.encoder();
@@ -626,6 +632,7 @@ mod tests {
             audio_delay: 0.0,
             sub_delay: 0.0,
             deinterlace: "auto",
+            edition: None,
         };
         let (progress, cancel) = (AtomicU32::new(0), AtomicBool::new(false));
         for (i, encode) in ways.into_iter().enumerate() {

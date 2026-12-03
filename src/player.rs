@@ -177,9 +177,11 @@ enum Prop {
     AudioDevices,
     LoopA,
     LoopB,
+    EditionList,
+    Edition,
 }
 
-const PROPS: [(Prop, &str, sys::mpv_format); 23] = [
+const PROPS: [(Prop, &str, sys::mpv_format); 25] = [
     (Prop::Pause, "pause", sys::MPV_FORMAT_FLAG),
     (Prop::TimePos, "time-pos", sys::MPV_FORMAT_DOUBLE),
     (Prop::Duration, "duration", sys::MPV_FORMAT_DOUBLE),
@@ -214,6 +216,9 @@ const PROPS: [(Prop, &str, sys::mpv_format); 23] = [
     // A-B repeat: a time, or "no" (a node gives either).
     (Prop::LoopA, "ab-loop-a", sys::MPV_FORMAT_NODE),
     (Prop::LoopB, "ab-loop-b", sys::MPV_FORMAT_NODE),
+    // A disc's titles, a Matroska file's editions (`editions.rs`).
+    (Prop::EditionList, "edition-list", sys::MPV_FORMAT_NODE),
+    (Prop::Edition, "current-edition", sys::MPV_FORMAT_INT64),
 ];
 
 impl Prop {
@@ -368,6 +373,13 @@ pub struct State {
     pub tracks: Vec<Track>,
     /// The file's chapters, by start.
     pub chapters: Vec<Chapter>,
+    /// A disc's titles, a Matroska file's editions, and mpv's id of the
+    /// one playing.
+    pub editions: Vec<crate::editions::Edition>,
+    pub edition: Option<i64>,
+    /// The edition the file started with (mpv's choice: a disc's longest
+    /// title), once another is chosen ([`Player::set_edition`]).
+    pub first_edition: Option<i64>,
     /// The file's tags, in the file's order, as mpv names them.
     pub metadata: Vec<(String, String)>,
     pub file_size: Option<i64>,
@@ -584,6 +596,9 @@ impl Default for State {
             hwdec: None,
             tracks: Vec::new(),
             chapters: Vec::new(),
+            editions: Vec::new(),
+            edition: None,
+            first_edition: None,
             metadata: Vec::new(),
             file_size: None,
             file_format: None,
@@ -599,6 +614,21 @@ impl Default for State {
 }
 
 impl State {
+    /// Another edition than the file started with plays: its position and
+    /// tracks are not the file's to remember.
+    pub fn other_edition(&self) -> bool {
+        self.first_edition.is_some() && self.first_edition != self.edition
+    }
+
+    /// mpv's option of the edition playing, for another core opening the
+    /// same file (the seek bar's frames, the video map, the A-B stretch):
+    /// it would start with mpv's choice.
+    pub fn edition_option(&self) -> Option<(&'static str, String)> {
+        self.edition
+            .filter(|_| self.editions.len() > 1)
+            .map(|id| ("edition", id.to_string()))
+    }
+
     /// The position as a share of the duration, 0 to 1.
     pub fn fraction(&self) -> Option<f64> {
         match (self.time, self.duration) {
@@ -630,6 +660,8 @@ impl State {
             }
             Prop::TrackList => self.tracks = tracks::from_value(value),
             Prop::ChapterList => self.chapters = chapters::from_value(value),
+            Prop::EditionList => self.editions = crate::editions::from_value(value),
+            Prop::Edition => self.edition = value.int(),
             Prop::Metadata => {
                 self.metadata = match value {
                     Value::Map(entries) => entries
@@ -1395,6 +1427,10 @@ impl Player {
             }
         }
         options.push("vid=auto".to_owned());
+        // A title chosen on a disc sets mpv's `edition` for the next file
+        // too, as a track does.
+        options.push("edition=auto".to_owned());
+        self.state.first_edition = None;
         if self.hwdec_copy && !self.filters_on {
             self.hwdec_copy = false;
             self.apply_hwdec();
@@ -1860,6 +1896,16 @@ impl Player {
     pub fn add_subtitles(&mut self, path: &Path) {
         self.mpv
             .command(0, &["sub-add", &path.to_string_lossy(), "select"]);
+    }
+
+    /// Play edition `id` (a disc's title) of the file from its start: mpv
+    /// switches in place, the duration, the chapters and the tracks
+    /// following (setting `current-edition` changed nothing on a disc).
+    pub fn set_edition(&mut self, id: i64) {
+        if self.state.first_edition.is_none() {
+            self.state.first_edition = self.state.edition;
+        }
+        self.mpv.set("edition", &Value::Int(id));
     }
 
     /// Load the sound of file `path` as an audio track and play it.
@@ -2762,6 +2808,59 @@ mod tests {
             "the start at {left:.0} s: {:?}",
             player.state.time
         );
+        // Another title: switched in place, its length the duration, the
+        // file's position no more its own; the next load starts afresh.
+        let s = &player.state;
+        let first = s.edition;
+        let listed = crate::editions::listed(&s.editions, s.edition);
+        eprintln!(
+            "{} titles, {} listed: {}",
+            s.editions.len(),
+            listed.len(),
+            listed
+                .iter()
+                .map(|e| e.label_in(crate::i18n::Lang::En))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let Some(other) = listed
+            .iter()
+            .find(|e| Some(e.id) != first)
+            .map(|e| (*e).clone())
+        else {
+            return;
+        };
+        // The disc's own length of a title may differ from what plays (one
+        // given 1:46 played 24.5 s): the duration changes, that is all.
+        let before = player.state.duration;
+        let started = std::time::Instant::now();
+        player.set_edition(other.id);
+        assert!(
+            wait(&mut player, &|s| s.edition == Some(other.id)
+                && s.time.is_some_and(|t| t < 30.0)
+                && s.duration.is_some()
+                && s.duration != before),
+            "title {:?}: {:?} s",
+            other.disc,
+            player.state.duration
+        );
+        eprintln!(
+            "switched to {:?} in {:?}: {:?} s",
+            other.disc,
+            started.elapsed(),
+            player.state.duration
+        );
+        assert!(player.state.other_edition());
+        assert_eq!(
+            player.state.edition_option(),
+            Some(("edition", other.id.to_string()))
+        );
+        player.load(&disc, None, None);
+        assert!(
+            wait(&mut player, &|s| s.edition == first && !s.tracks.is_empty()),
+            "the next load kept the title"
+        );
+        assert!(!player.state.other_edition());
     }
 
     /// Sound files of their own: a dubbing in `Rus Sound` named after the

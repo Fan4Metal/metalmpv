@@ -28,6 +28,8 @@ pub struct Stretch {
     pub sub_delay: f64,
     /// mpv's `deinterlace` of the player.
     pub deinterlace: &'static str,
+    /// mpv's `edition` playing: a disc's title.
+    pub edition: Option<String>,
     /// The folder the file goes to at first, and a relative path's.
     pub folder: PathBuf,
 }
@@ -270,6 +272,7 @@ impl ClipDialog {
                         audio_delay: stretch.audio_delay,
                         sub_delay: stretch.sub_delay,
                         deinterlace: stretch.deinterlace,
+                        edition: stretch.edition.clone(),
                     };
                     let wake = ctx.clone();
                     self.error = None;

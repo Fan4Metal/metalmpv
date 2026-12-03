@@ -186,6 +186,8 @@ impl App {
         // The picture as shown, and deinterlaced as it is.
         let mut picture = self.picture_options();
         picture.push(("deinterlace", self.adjust.deinterlace.option().to_owned()));
+        // The title of a disc playing, not mpv's choice.
+        picture.extend(state.edition_option());
         let request = crate::video_map::Request {
             output: crate::video_map::file_name(&dir, &self.frame_stem(), layout.format),
             input,
@@ -415,6 +417,7 @@ impl App {
             audio_delay: state.audio_delay,
             sub_delay: state.sub_delay,
             deinterlace: self.adjust.deinterlace.option(),
+            edition: state.edition_option().map(|(_, id)| id),
             folder,
         };
         self.clip_dialog.open(stretch);

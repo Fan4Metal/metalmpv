@@ -62,6 +62,19 @@ impl App {
                     });
                 }
             }
+            Cmd::Edition(id) => {
+                if let Some(player) = &mut self.player
+                    && !player.state.idle
+                    && player.state.edition != Some(id)
+                    && let Some(edition) = player.state.editions.iter().find(|e| e.id == id)
+                {
+                    let text = edition.osd_in(crate::i18n::lang());
+                    // The A-B points are the title's.
+                    player.set_loop(None, None);
+                    player.set_edition(id);
+                    self.osd.show(Osd::Text(text));
+                }
+            }
             Cmd::ShowPosition => {
                 let state = self.state();
                 if let (false, Some(time)) = (state.idle, state.time) {

@@ -120,6 +120,8 @@ pub enum Cmd {
     LoadAudio,
     /// Go to the start of chapter `n` (from 0).
     Chapter(usize),
+    /// Play edition `id` (mpv's): a disc's title, a file's edition.
+    Edition(i64),
     /// Show or hide the chapter marks on the seek bar.
     ToggleChapterMarks,
     /// Turn the user's shaders on or off (`quality.rs`).

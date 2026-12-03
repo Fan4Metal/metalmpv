@@ -340,7 +340,9 @@ impl App {
         };
         let state = &player.state;
         // Not while a file is still loading: its tracks are not known yet.
-        if state.idle || state.seeking || state.tracks.is_empty() {
+        // Nor for another title of a disc than it started with: its time
+        // is not the disc's position, nor its tracks the disc's.
+        if state.idle || state.seeking || state.tracks.is_empty() || state.other_edition() {
             return;
         }
         // Stopped where the data ran out: there, not mpv's position (an MP4
