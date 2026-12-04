@@ -785,6 +785,30 @@ struct SeekMark {
     target: f64,
 }
 
+/// What a DVD's menu changes in the subtitles while it shows, and what
+/// is given back after it.
+#[derive(Clone, Copy, Debug)]
+struct MenuSubs {
+    /// A menu shows, its picture drawn as the disc lays it out
+    /// (`sub-ass-override=no`).
+    shown: bool,
+    /// `sid` was turned from no to auto for the menu's buttons.
+    sid_set: bool,
+    /// The settings' `sub-ass-override` (`set_sub_layout`).
+    ass_override: &'static str,
+}
+
+impl Default for MenuSubs {
+    fn default() -> Self {
+        Self {
+            shown: false,
+            sid_set: false,
+            // mpv's default.
+            ass_override: "scale",
+        }
+    }
+}
+
 /// An end of the file this soon after a seek is the seek's.
 const SEEK_EOF_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 /// Seconds before the duration an end of the file must come to mean
@@ -932,9 +956,8 @@ pub struct Player {
     /// A sound file of its own remembered for the file loading, as
     /// `sub_file`; the file starts without sound until it is chosen.
     audio_file: Option<PathBuf>,
-    /// The subtitles were turned on for a DVD's menu ([`Self::follow_disc_menu`]):
-    /// off again when it closes.
-    menu_subs: bool,
+    /// What a DVD's menu changed in the subtitles ([`Self::follow_disc_menu`]).
+    menu_subs: MenuSubs,
     last_seek: Option<SeekMark>,
     /// The audio filters mpv has, and those before the last change
     /// ([`Player::resync_audio`]).
@@ -984,7 +1007,7 @@ impl Player {
             subs_off: false,
             sub_file: None,
             audio_file: None,
-            menu_subs: false,
+            menu_subs: MenuSubs::default(),
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -1046,7 +1069,7 @@ impl Player {
             subs_off: false,
             sub_file: None,
             audio_file: None,
-            menu_subs: false,
+            menu_subs: MenuSubs::default(),
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -1455,7 +1478,7 @@ impl Player {
             // on in its longest title, as without the option.
             options.push("disc-menu=yes".to_owned());
         }
-        self.menu_subs = false;
+        self.menu_subs.sid_set = false;
         // Always given: setting `aid`/`sid`/`vid` during a file sets mpv's
         // option too, and the next file would start with that track number
         // (or none) instead of mpv's choice.
@@ -1915,10 +1938,14 @@ impl Player {
     /// Whether the subtitles' style applies to ASS ones too (else mpv's
     /// `scale`: only the size), and whether subtitles go in the black bars
     /// (ASS ones too) or over the picture.
+    /// During a DVD's menu the override waits for its end.
     pub fn set_sub_layout(&mut self, ass_override: bool, margins: bool) {
         let override_value = if ass_override { "force" } else { "scale" };
-        self.mpv
-            .set("sub-ass-override", &Value::Str(override_value.into()));
+        self.menu_subs.ass_override = override_value;
+        if !self.menu_subs.shown {
+            self.mpv
+                .set("sub-ass-override", &Value::Str(override_value.into()));
+        }
         self.mpv.set("sub-use-margins", &Value::Flag(margins));
         self.mpv.set("sub-ass-force-margins", &Value::Flag(margins));
     }
@@ -1977,13 +2004,28 @@ impl Player {
     /// A DVD's buttons are drawn by its subpicture stream, a subtitle track
     /// mpv selects for a menu unless the subtitles are off (`sid=no`): they
     /// are turned to mpv's choice while a menu shows, and off again after.
+    /// The subtitles' size and height (`sub-scale`, `sub-pos`) would move
+    /// that picture too: mpv scales each of its parts about its own centre
+    /// and lifts those in the lower half, so the marks beside a button
+    /// stood over its text at 65 %. `sub-ass-override=no`, which turns
+    /// both off for pictures, while a menu shows; the settings' after.
     fn follow_disc_menu(&mut self) {
-        if self.state.disc_menu && self.state.sid_no && !self.menu_subs {
-            self.menu_subs = true;
+        let menu = self.state.disc_menu;
+        if menu && self.state.sid_no && !self.menu_subs.sid_set {
+            self.menu_subs.sid_set = true;
             self.mpv.set("sid", &Value::Str("auto".into()));
-        } else if !self.state.disc_menu && self.menu_subs {
-            self.menu_subs = false;
+        } else if !menu && self.menu_subs.sid_set {
+            self.menu_subs.sid_set = false;
             self.mpv.set("sid", &Value::Str("no".into()));
+        }
+        if menu != self.menu_subs.shown {
+            self.menu_subs.shown = menu;
+            let value = if menu {
+                "no"
+            } else {
+                self.menu_subs.ass_override
+            };
+            self.mpv.set("sub-ass-override", &Value::Str(value.into()));
         }
     }
 
@@ -2199,7 +2241,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
-            menu_subs: false,
+            menu_subs: MenuSubs::default(),
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2294,7 +2336,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
-            menu_subs: false,
+            menu_subs: MenuSubs::default(),
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2429,7 +2471,7 @@ mod tests {
                 subs_off: false,
                 sub_file: None,
                 audio_file: None,
-                menu_subs: false,
+                menu_subs: MenuSubs::default(),
                 last_seek: None,
                 data_end_at: None,
                 ran_out_at: None,
@@ -2515,7 +2557,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
-            menu_subs: false,
+            menu_subs: MenuSubs::default(),
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2597,7 +2639,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
-            menu_subs: false,
+            menu_subs: MenuSubs::default(),
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2758,7 +2800,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
-            menu_subs: false,
+            menu_subs: MenuSubs::default(),
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3009,6 +3051,10 @@ mod tests {
                 .is_some()),
             "no subtitle track for the buttons"
         );
+        // Its picture as the disc lays it out; the settings' style waits.
+        assert!(player.menu_subs.shown);
+        player.set_sub_layout(true, false);
+        assert!(player.menu_subs.shown, "the menu's picture kept");
         // A still menu stays: no end of the file.
         wait(&mut player, 3, &|_| false);
         {
@@ -3029,6 +3075,8 @@ mod tests {
             wait(&mut player, 10, &|s| s.sid_no),
             "the subtitles off again after the menu"
         );
+        assert!(!player.menu_subs.shown);
+        assert_eq!(player.menu_subs.ass_override, "force");
         player.disc_nav("menu");
         assert!(
             wait(&mut player, 20, &|s| s.disc_menu),
@@ -3181,7 +3229,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
-            menu_subs: false,
+            menu_subs: MenuSubs::default(),
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3303,7 +3351,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
-            menu_subs: false,
+            menu_subs: MenuSubs::default(),
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3538,7 +3586,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
-            menu_subs: false,
+            menu_subs: MenuSubs::default(),
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3937,7 +3985,7 @@ mod tests {
             subs_off: false,
             sub_file: None,
             audio_file: None,
-            menu_subs: false,
+            menu_subs: MenuSubs::default(),
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
