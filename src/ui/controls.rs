@@ -449,23 +449,12 @@ fn time(
 /// of the one clicked.
 pub fn copy_time_items(ui: &mut Ui, time: f64, duration: Option<f64>) -> Option<Cmd> {
     let mut clicked = None;
-    for (text, cmd, tip) in [
-        (
-            crate::format::copied_time(time, duration),
-            Cmd::CopyTime,
-            tr!("To refer to a moment", "Чтобы сослаться на момент"),
-        ),
-        (
-            crate::format::copied_time_exact(time),
-            Cmd::CopyTimeExact,
-            tr!(
-                "To the millisecond, for converters and editors (ffmpeg, mkvmerge)",
-                "С миллисекундами, для конвертеров и редакторов (ffmpeg, mkvmerge)"
-            ),
-        ),
+    for (text, cmd) in [
+        (crate::format::copied_time(time, duration), Cmd::CopyTime),
+        (crate::format::copied_time_exact(time), Cmd::CopyTimeExact),
     ] {
         let button = egui::Button::new(text).shortcut_text(crate::keymap::shortcut(cmd));
-        if ui.add(button).on_hover_text(tip).clicked() {
+        if ui.add(button).clicked() {
             clicked = Some(cmd);
             ui.close();
         }
