@@ -492,7 +492,13 @@ impl App {
                 ctx.request_repaint();
             }
             Cmd::ChapterStep(step) => {
-                if !state.idle && !state.chapters.is_empty() {
+                if state.disc_menu {
+                    // A menu has no chapters: a remote's >>| and |<< are its
+                    // next and previous program (a gallery's picture).
+                    if let Some(player) = &mut self.player {
+                        player.disc_program(step > 0);
+                    }
+                } else if !state.idle && !state.chapters.is_empty() {
                     let time = state.time.unwrap_or(0.0);
                     match crate::chapters::step(&state.chapters, time, step > 0) {
                         Some(i) => self.run(ctx, frame, Cmd::Chapter(i)),

@@ -367,6 +367,12 @@ pub struct State {
     /// A disc's image played by its protocol (`playlist::mpv_source`): the
     /// path mpv tells (`dvd://`) and the image's, which `path` gives.
     pub image_source: Option<(String, String)>,
+    /// A DVD plays, by its navigation (its folder or image).
+    pub dvd: bool,
+    /// A DVD holds a still frame till a key: mpv tells `eof-reached` but
+    /// neither ends the file nor pauses, as it does at a disc's real end
+    /// (`keep-open`). The still pictures of a gallery, "press >>| to go on".
+    pub still: bool,
     /// Stopped at the end of the file (`keep-open`).
     pub eof: bool,
     pub seeking: bool,
@@ -604,6 +610,8 @@ impl Default for State {
             title: None,
             path: None,
             image_source: None,
+            dvd: false,
+            still: false,
             eof: false,
             seeking: false,
             buffering: false,
@@ -679,7 +687,11 @@ impl State {
                     _ => p.to_owned(),
                 });
             }
-            Prop::EofReached => self.eof = value.flag(),
+            Prop::EofReached => {
+                self.eof = value.flag();
+                // The disc went on from its still.
+                self.still &= self.eof;
+            }
             Prop::Seeking => self.seeking = value.flag(),
             Prop::PausedForCache => self.buffering = value.flag(),
             Prop::IdleActive => self.idle = value.flag(),
@@ -967,6 +979,9 @@ pub struct Player {
     audio_file: Option<PathBuf>,
     /// What a DVD's menu changed in the subtitles ([`Self::follow_disc_menu`]).
     menu_subs: MenuSubs,
+    /// A pause was asked for and mpv has not told it yet: not the pause
+    /// mpv makes at a DVD's end (`State::still`).
+    pause_asked: bool,
     last_seek: Option<SeekMark>,
     /// The audio filters mpv has, and those before the last change
     /// ([`Player::resync_audio`]).
@@ -1017,6 +1032,7 @@ impl Player {
             sub_file: None,
             audio_file: None,
             menu_subs: MenuSubs::default(),
+            pause_asked: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -1079,6 +1095,7 @@ impl Player {
             sub_file: None,
             audio_file: None,
             menu_subs: MenuSubs::default(),
+            pause_asked: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -1169,6 +1186,18 @@ impl Player {
                         }
                         let was_eof = self.state.eof;
                         self.state.apply(prop, &value);
+                        if prop == Prop::Pause {
+                            let asked = std::mem::take(&mut self.pause_asked);
+                            if self.state.paused && self.state.still && !asked {
+                                // mpv's own pause at a DVD's real end
+                                // (keep-open), after the end taken for a
+                                // still: the end after all.
+                                log::debug!("a DVD's end, not a still");
+                                self.state.still = false;
+                                self.state.eof = true;
+                                out.push(Happened::Eof);
+                            }
+                        }
                         if prop == Prop::VideoParams {
                             self.follow_hdr_target();
                         }
@@ -1184,6 +1213,13 @@ impl Player {
                                 // of the data: the disc goes on from it.
                                 log::debug!("a disc's menu holds its picture");
                                 self.state.eof = false;
+                            } else if self.state.dvd && !self.state.paused {
+                                // A still in a title (a gallery's pictures):
+                                // the disc goes on at a key. At its real end
+                                // mpv pauses too (keep-open), below.
+                                log::debug!("a DVD's still frame");
+                                self.state.eof = false;
+                                self.state.still = true;
                             } else {
                                 let seek = self.last_seek.take();
                                 let s = &self.state;
@@ -1485,9 +1521,11 @@ impl Player {
             // `%length%`: the value as it is, commas and all.
             options.push(format!("{name}=%{}%{value}", value.len()));
         }
+        self.state.dvd = crate::playlist::is_dvd(path);
+        self.state.still = false;
         if let Some(t) = start {
             options.push(format!("start={t:.3}"));
-        } else if crate::playlist::is_dvd(path) {
+        } else if self.state.dvd {
             // A DVD from its start begins as a player does it: what the
             // disc plays first, then its menu. A position left in it goes
             // on in its longest title, as without the option.
@@ -1594,6 +1632,8 @@ impl Player {
     }
 
     pub fn set_pause(&mut self, pause: bool) {
+        // Only a change is told back.
+        self.pause_asked = pause && !self.state.paused;
         self.mpv.set("pause", &Value::Flag(pause));
         // Shown at once; the property change confirms it.
         self.state.paused = pause;
@@ -2006,6 +2046,16 @@ impl Player {
         self.mpv.command(0, &["discnav", action]);
     }
 
+    /// A DVD menu's next or previous program, as a remote's >>| and |<<:
+    /// mpv turns a seek in a menu into that, forwards or backwards by where
+    /// it aims against where the disc is read, which runs ahead of the
+    /// picture: by an hour, far past either end (by a second, "next"
+    /// went back from an intro read ahead).
+    pub fn disc_program(&mut self, next: bool) {
+        let by = if next { "3600" } else { "-3600" };
+        self.mpv.command(0, &["seek", by, "relative+keyframes"]);
+    }
+
     /// Send a DVD's menu the pointer at `x`, `y` of the frame as decoded
     /// (0 to 1 from its top left corner); `click` presses the button there,
     /// else it is only highlighted. mpv would take its own pointer, which
@@ -2257,6 +2307,7 @@ mod tests {
             sub_file: None,
             audio_file: None,
             menu_subs: MenuSubs::default(),
+            pause_asked: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2352,6 +2403,7 @@ mod tests {
             sub_file: None,
             audio_file: None,
             menu_subs: MenuSubs::default(),
+            pause_asked: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2487,6 +2539,7 @@ mod tests {
                 sub_file: None,
                 audio_file: None,
                 menu_subs: MenuSubs::default(),
+                pause_asked: false,
                 last_seek: None,
                 data_end_at: None,
                 ran_out_at: None,
@@ -2573,6 +2626,7 @@ mod tests {
             sub_file: None,
             audio_file: None,
             menu_subs: MenuSubs::default(),
+            pause_asked: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2655,6 +2709,7 @@ mod tests {
             sub_file: None,
             audio_file: None,
             menu_subs: MenuSubs::default(),
+            pause_asked: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -2816,6 +2871,7 @@ mod tests {
             sub_file: None,
             audio_file: None,
             menu_subs: MenuSubs::default(),
+            pause_asked: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3278,6 +3334,7 @@ mod tests {
             sub_file: None,
             audio_file: None,
             menu_subs: MenuSubs::default(),
+            pause_asked: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3400,6 +3457,7 @@ mod tests {
             sub_file: None,
             audio_file: None,
             menu_subs: MenuSubs::default(),
+            pause_asked: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -3635,6 +3693,7 @@ mod tests {
             sub_file: None,
             audio_file: None,
             menu_subs: MenuSubs::default(),
+            pause_asked: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
@@ -4034,6 +4093,7 @@ mod tests {
             sub_file: None,
             audio_file: None,
             menu_subs: MenuSubs::default(),
+            pause_asked: false,
             last_seek: None,
             data_end_at: None,
             ran_out_at: None,
