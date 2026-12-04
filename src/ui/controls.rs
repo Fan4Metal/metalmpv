@@ -171,7 +171,7 @@ fn full(ui: &mut Ui, mut bar: Bar<'_>) -> Vec<Cmd> {
     );
     if time_rect.width() > 60.0 {
         let galley = time_galley(ui, &bar);
-        out.extend(time(ui, time_rect, galley));
+        out.extend(time(ui, time_rect, galley, bar.state));
     }
 
     // The volume and fullscreen, right of the buttons.
@@ -276,7 +276,7 @@ fn compact(ui: &mut Ui, mut bar: Bar<'_>) -> Vec<Cmd> {
     }
     if time_shown {
         let area = Rect::from_min_max(pos2(x + 6.0, row.top()), pos2(x + time_width, row.bottom()));
-        out.extend(time(ui, area, galley));
+        out.extend(time(ui, area, galley, bar.state));
         x += time_width;
     }
 
@@ -409,7 +409,12 @@ fn time_galley(ui: &Ui, bar: &Bar<'_>) -> std::sync::Arc<egui::Galley> {
 /// The time at the left of `area`, cut to it: a click on it switches
 /// between both times, the elapsed and the remaining one; its context menu
 /// copies the position.
-fn time(ui: &mut Ui, area: Rect, galley: std::sync::Arc<egui::Galley>) -> Option<Cmd> {
+fn time(
+    ui: &mut Ui,
+    area: Rect,
+    galley: std::sync::Arc<egui::Galley>,
+    state: &State,
+) -> Option<Cmd> {
     let text_rect = Align2::LEFT_CENTER.anchor_size(area.left_center(), galley.size());
     let response = ui
         .interact(
@@ -428,15 +433,44 @@ fn time(ui: &mut Ui, area: Rect, galley: std::sync::Arc<egui::Galley>) -> Option
     };
     ui.painter_at(area).galley(text_rect.min, galley, color);
     let mut cmd = response.clicked().then_some(Cmd::CycleTime);
-    response.context_menu(|ui| {
-        let button = egui::Button::new(tr!("Copy the time", "Копировать время"))
-            .shortcut_text(crate::keymap::shortcut(Cmd::CopyTime));
-        if ui.add(button).clicked() {
-            cmd = Some(Cmd::CopyTime);
+    if let Some(at) = state.time.filter(|t| t.is_finite()) {
+        response.context_menu(|ui| {
+            ui.weak(tr!("Copy the time", "Копировать время"));
+            if let Some(c) = copy_time_items(ui, at, state.duration) {
+                cmd = Some(c);
+            }
+        });
+    }
+    cmd
+}
+
+/// The items that copy the position `time`, each named by what it puts on
+/// the clipboard: as the bar shows it, and to the millisecond. The command
+/// of the one clicked.
+pub fn copy_time_items(ui: &mut Ui, time: f64, duration: Option<f64>) -> Option<Cmd> {
+    let mut clicked = None;
+    for (text, cmd, tip) in [
+        (
+            crate::format::copied_time(time, duration),
+            Cmd::CopyTime,
+            tr!("To refer to a moment", "Чтобы сослаться на момент"),
+        ),
+        (
+            crate::format::copied_time_exact(time),
+            Cmd::CopyTimeExact,
+            tr!(
+                "To the millisecond, for converters and editors (ffmpeg, mkvmerge)",
+                "С миллисекундами, для конвертеров и редакторов (ffmpeg, mkvmerge)"
+            ),
+        ),
+    ] {
+        let button = egui::Button::new(text).shortcut_text(crate::keymap::shortcut(cmd));
+        if ui.add(button).on_hover_text(tip).clicked() {
+            clicked = Some(cmd);
             ui.close();
         }
-    });
-    cmd
+    }
+    clicked
 }
 
 /// Previous (`next` false) or next file.

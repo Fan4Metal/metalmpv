@@ -414,6 +414,7 @@ actions! {
     SaveFrame "save_frame" Files Cmd::SaveFrame, [Chord::ctrl(Key::E)];
     CopyFrame "copy_frame" Files Cmd::CopyFrame, [Chord::ctrl(Key::C)];
     CopyTime "copy_time" Files Cmd::CopyTime, [Chord::of(Press::Key(Key::C), true, false, true)];
+    CopyTimeExact "copy_time_exact" Files Cmd::CopyTimeExact, [];
     VideoMap "video_map" Files Cmd::SaveVideoMap, [Chord::ctrl(Key::M)];
     ShowFrames "show_frames" Files Cmd::ShowFrames, [];
     SaveCover "save_cover" Files Cmd::SaveCover, [];
@@ -662,6 +663,10 @@ impl Action {
             Action::CopyTime => tr!(
                 "Copy the time playing (1:23:45)",
                 "Копировать текущее время (1:23:45)"
+            ),
+            Action::CopyTimeExact => tr!(
+                "Copy the time playing to the millisecond (00:23:45.678)",
+                "Копировать текущее время с миллисекундами (00:23:45.678)"
             ),
             Action::VideoMap => tr!(
                 "Save a video map (frames on one picture)",

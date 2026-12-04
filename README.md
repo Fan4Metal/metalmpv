@@ -232,7 +232,7 @@ A DVD opened from its start shows what the disc plays first (warnings, logos) an
 
 `Ctrl+G` or **Go to time…** in the picture's context menu opens a window with the position playing in its field, selected, so that a time typed replaces it. The field takes `1:23:45`, `83:20`, a number of seconds (`5000`), a fraction after a point or a comma (`1:23,5`), a share of the file (`50%`), or a move from the position playing (`+30`, `-1:00`, `+10%`); under the field the window shows the time this names, with its share of the file, or says that the text is not a time in this file. `Enter` or **Go** moves there to the exact frame; a time past the end goes to the end.
 
-`Ctrl+Shift+C`, **Copy the time** in the picture's context menu or in the context menu of the time in the control bar puts the position playing on the clipboard as text, as the bar shows it (`23:45`, or `1:23:45` in a file of an hour or more), to refer to a moment; the OSD says so. Such a time can be pasted into this window.
+`Ctrl+Shift+C` puts the position playing on the clipboard as text, as the bar shows it (`23:45`, or `1:23:45` in a file of an hour or more), to refer to a moment; the OSD says so. The **Copy the time** submenu of the picture's context menu, and the context menu of the time in the control bar, offer both forms, each item named by the time it copies: that one and the time to the millisecond, `00:23:45.678`, the form converters and editors take (ffmpeg, mkvmerge, subtitle editors; a point whatever the language). The second has no key at first; one can be given in the settings. Either time can be pasted into this window.
 
 ### Bookmarks
 

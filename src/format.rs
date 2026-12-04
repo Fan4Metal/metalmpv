@@ -24,6 +24,21 @@ pub fn time(seconds: Option<f64>, long: bool) -> String {
     }
 }
 
+/// The position copied, as the bar shows it (`23:45`, the hours kept in a
+/// file of an hour or more): to refer to a moment.
+pub fn copied_time(seconds: f64, duration: Option<f64>) -> String {
+    time(Some(seconds), duration.is_some_and(|d| d >= 3600.0))
+}
+
+/// The position copied for converters and editors, `HH:MM:SS.mmm`
+/// (`00:23:45.678`): the form ffmpeg, mkvmerge and subtitle editors take,
+/// the hours always two digits, a point whatever the language.
+pub fn copied_time_exact(seconds: f64) -> String {
+    let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+    let (s, ms) = (ms / 1000, ms % 1000);
+    format!("{:02}:{:02}:{:02}.{ms:03}", s / 3600, s / 60 % 60, s % 60)
+}
+
 /// A time typed in the Go to time window: `1:23:45`, `83:20`, `5000`
 /// (seconds), a fraction after `.` or `,` (`1:23,5`), a share of the
 /// duration (`50%`), or a move from `now` with `+` or `-` (`+30`,
@@ -807,6 +822,16 @@ mod tests {
     }
 
     #[test]
+    fn times_copied() {
+        assert_eq!(copied_time(1425.678, Some(3000.0)), "23:45");
+        assert_eq!(copied_time(1425.678, Some(7200.0)), "0:23:45");
+        assert_eq!(copied_time(5025.0, None), "1:23:45");
+        assert_eq!(copied_time_exact(1425.678), "00:23:45.678");
+        assert_eq!(copied_time_exact(5025.9996), "01:23:46.000");
+        assert_eq!(copied_time_exact(0.0), "00:00:00.000");
+    }
+
+    #[test]
     fn times_typed() {
         let d = Some(2.0 * 3600.0);
         let now = Some(600.0);
@@ -816,6 +841,8 @@ mod tests {
         assert_eq!(at("5000"), Some(5000.0));
         assert_eq!(at("1:23,5"), Some(83.5));
         assert_eq!(at("0:05.25"), Some(5.25));
+        // As copied to the millisecond.
+        assert!(at("00:23:45.678").is_some_and(|t| (t - 1425.678).abs() < 1e-6));
         assert_eq!(at("50%"), Some(3600.0));
         assert_eq!(at("+30"), Some(630.0));
         assert_eq!(at("-1:00"), Some(540.0));

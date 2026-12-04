@@ -67,14 +67,18 @@ impl App {
     }
 
     /// The position playing on the clipboard as text, as the bar shows it
-    /// (`1:23:45`, `23:45` under an hour, the hours kept in a file of an hour
-    /// or more), said even with the OSD off, as the frame's copy is.
-    pub(super) fn copy_time(&mut self, ctx: &egui::Context, state: &State) {
+    /// (`format::copied_time`) or, `exact`, to the millisecond
+    /// (`copied_time_exact`), said even with the OSD off, as the frame's
+    /// copy is.
+    pub(super) fn copy_time(&mut self, ctx: &egui::Context, state: &State, exact: bool) {
         let Some(time) = state.time.filter(|t| t.is_finite() && !state.idle) else {
             return;
         };
-        let long = state.duration.is_some_and(|d| d >= 3600.0);
-        let text = crate::format::time(Some(time), long);
+        let text = if exact {
+            crate::format::copied_time_exact(time)
+        } else {
+            crate::format::copied_time(time, state.duration)
+        };
         ctx.copy_text(text.clone());
         self.osd.show_always(Osd::TimeCopied(text));
     }

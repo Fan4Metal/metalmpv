@@ -82,11 +82,16 @@ pub(super) fn context_menu(
             tr!("Go to time…", "Перейти ко времени…").into(),
             Cmd::GoToTime,
         );
-        if state.time.is_some() {
-            item(
-                ui,
-                tr!("Copy the time", "Копировать время").into(),
-                Cmd::CopyTime,
+        if let Some(time) = state.time.filter(|t| t.is_finite()) {
+            ui.menu_button(
+                tr!("Copy the time", "Копировать время"),
+                |ui| {
+                    menu_cmds.extend(crate::ui::controls::copy_time_items(
+                        ui,
+                        time,
+                        state.duration,
+                    ));
+                },
             );
         }
     }

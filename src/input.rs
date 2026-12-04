@@ -163,6 +163,8 @@ pub enum Cmd {
     CopyFrame,
     /// The position playing on the clipboard as text (`1:23:45`).
     CopyTime,
+    /// The same to the millisecond, for converters (`00:23:45.678`).
+    CopyTimeExact,
     /// Save a video map of the file playing, its frames in a grid on one
     /// picture, into the frames' folder (`Ctrl+M`, `video_map.rs`).
     SaveVideoMap,
