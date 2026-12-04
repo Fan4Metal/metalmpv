@@ -524,11 +524,12 @@ fn grab(
         ("cache", "no"),
     ];
     let picture = request.picture.iter().map(|(k, v)| (*k, v.as_str()));
-    let options: Vec<(&str, &str)> = options.into_iter().chain(picture).collect();
+    let (source, device) = crate::playlist::mpv_source(&request.input);
+    let device = device.as_ref().map(|(n, v)| (*n, v.as_str()));
+    let options: Vec<(&str, &str)> = options.into_iter().chain(picture).chain(device).collect();
     let mut mpv = Mpv::new(api, &options)?;
     mpv.request_log_messages("warn");
-    let input = request.input.to_string_lossy();
-    mpv.command(LOAD, &["loadfile", &input, "replace"]);
+    mpv.command(LOAD, &["loadfile", &source, "replace"]);
 
     let layout = request.layout;
     let mut about = About::default();

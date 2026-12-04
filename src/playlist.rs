@@ -859,22 +859,29 @@ const DISCS: [(&str, &str, Disc); 2] = [
 
 /// The extensions of [`DISCS`]' files and of disc images, for the Open
 /// dialog.
-pub const DISC_EXTENSIONS: &[&str] = &["ifo", "bdmv", "iso"];
+pub const DISC_EXTENSIONS: &[&str] = &["ifo", "bdmv", "iso", "img"];
+
+/// The extensions of disc images: `.iso`, and `.img`, a copy of the same
+/// sectors made by other programs (CloneDVD, Alcohol).
+const IMAGE_EXTENSIONS: [&str; 2] = ["iso", "img"];
 
 /// How much of an image's start is looked through for a disc's folder:
 /// a DVD's names lie within the first 600 KB.
 const IMAGE_PROBE: u64 = 4 << 20;
 
-/// Whether `path` is an image of a DVD or a Blu-ray (`.iso`), which mpv
-/// plays as the disc (it redirects to `dvd://`/`bluray://` and keeps the
-/// path). An image of something else mpv opens as an archive, a list of
-/// its files: a folder's images are listed only when they are a disc's.
-/// Reads the start of the file.
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension().is_some_and(|e| {
+        let e = e.to_string_lossy();
+        extensions.iter().any(|x| e.eq_ignore_ascii_case(x))
+    })
+}
+
+/// Whether `path` is an image of a DVD or a Blu-ray (`.iso`, `.img`). An
+/// image of something else mpv opens as an archive, a list of its files:
+/// a folder's images are listed only when they are a disc's. Reads the
+/// start of the file.
 pub fn disc_image(path: &Path) -> Option<Disc> {
-    let iso = path
-        .extension()
-        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("iso"));
-    if !iso || is_url(path) {
+    if !has_extension(path, &IMAGE_EXTENSIONS) || is_url(path) {
         return None;
     }
     let mut start = Vec::new();
@@ -904,6 +911,26 @@ fn disc_in_image(start: &[u8]) -> Option<Disc> {
 pub enum Disc {
     Dvd,
     BluRay,
+}
+
+/// What mpv is given to play `path`, and the option that goes with it.
+/// mpv takes an `.iso` for the disc itself (it redirects to `dvd://` or
+/// `bluray://` and keeps the path); a `.img` it opened as an archive, a
+/// list of the disc's `.VOB` files played one after another: such an
+/// image goes by the disc's protocol with the image as its device. Reads
+/// the start of a `.img`.
+pub fn mpv_source(path: &Path) -> (String, Option<(&'static str, String)>) {
+    let image = || path.to_string_lossy().into_owned();
+    if !has_extension(path, &["iso"]) {
+        match disc_image(path) {
+            Some(Disc::Dvd) => return ("dvd://".to_owned(), Some(("dvd-device", image()))),
+            Some(Disc::BluRay) => {
+                return ("bluray://".to_owned(), Some(("bluray-device", image())));
+            }
+            None => {}
+        }
+    }
+    (image(), None)
 }
 
 /// The file a DVD or Blu-ray in folder `dir` is played by: `dir` holds
@@ -1106,20 +1133,48 @@ mod tests {
         let dvd_iso = image("Disk 3.iso", b"\x08VIDEO_TS");
         let bd_iso = image("Disk 10.ISO", b"\x10\x00B\x00D\x00M\x00V");
         let setup = image("setup.iso", b"SETUP.EXE");
+        let dvd_img = image("Disk 4.img", b"\x08VIDEO_TS");
+        let setup_img = image("setup.img", b"SETUP.EXE");
         let film = images.join("Film.mkv");
         std::fs::write(&film, b"").unwrap();
         assert_eq!(disc_image(&dvd_iso), Some(Disc::Dvd));
         assert_eq!(disc_image(&bd_iso), Some(Disc::BluRay));
         assert_eq!(disc_image(&setup), None);
+        assert_eq!(disc_image(&dvd_img), Some(Disc::Dvd));
+        assert_eq!(disc_image(&setup_img), None);
         assert_eq!(disc_image(&film), None);
         assert_eq!(
             expand(vec![images.clone()]),
-            vec![dvd_iso.clone(), bd_iso.clone(), film.clone()]
+            vec![
+                dvd_iso.clone(),
+                dvd_img.clone(),
+                bd_iso.clone(),
+                film.clone()
+            ]
         );
         assert_eq!(
             folder_of(&dvd_iso, false),
-            vec![dvd_iso.clone(), bd_iso, film]
+            vec![
+                dvd_iso.clone(),
+                dvd_img.clone(),
+                bd_iso.clone(),
+                film.clone()
+            ]
         );
+        // mpv takes an .iso for the disc, a .img by the disc's protocol.
+        let as_is = |p: &Path| (p.to_string_lossy().into_owned(), None);
+        assert_eq!(mpv_source(&dvd_iso), as_is(&dvd_iso));
+        assert_eq!(mpv_source(&bd_iso), as_is(&bd_iso));
+        assert_eq!(mpv_source(&film), as_is(&film));
+        assert_eq!(mpv_source(&setup_img), as_is(&setup_img));
+        assert_eq!(
+            mpv_source(&dvd_img),
+            (
+                "dvd://".to_owned(),
+                Some(("dvd-device", dvd_img.to_string_lossy().into_owned()))
+            )
+        );
+        assert!(is_dvd(&dvd_img));
         assert_eq!(file_title(&dvd_iso), "Disk 3.iso");
         std::fs::remove_dir_all(&dir).unwrap();
         // A drive's root, without a name of its own.

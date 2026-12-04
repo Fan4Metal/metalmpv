@@ -364,6 +364,9 @@ pub struct State {
     pub mute: bool,
     pub title: Option<String>,
     pub path: Option<String>,
+    /// A disc's image played by its protocol (`playlist::mpv_source`): the
+    /// path mpv tells (`dvd://`) and the image's, which `path` gives.
+    pub image_source: Option<(String, String)>,
     /// Stopped at the end of the file (`keep-open`).
     pub eof: bool,
     pub seeking: bool,
@@ -600,6 +603,7 @@ impl Default for State {
             mute: false,
             title: None,
             path: None,
+            image_source: None,
             eof: false,
             seeking: false,
             buffering: false,
@@ -669,7 +673,12 @@ impl State {
             Prop::Volume => self.volume = value.double().unwrap_or(self.volume),
             Prop::Mute => self.mute = value.flag(),
             Prop::MediaTitle => self.title = value.string().map(str::to_owned),
-            Prop::Path => self.path = value.string().map(str::to_owned),
+            Prop::Path => {
+                self.path = value.string().map(|p| match &self.image_source {
+                    Some((source, image)) if p == source => image.clone(),
+                    _ => p.to_owned(),
+                });
+            }
             Prop::EofReached => self.eof = value.flag(),
             Prop::Seeking => self.seeking = value.flag(),
             Prop::PausedForCache => self.buffering = value.flag(),
@@ -1466,13 +1475,19 @@ impl Player {
         } else {
             Opening::File
         };
-        let path = path.to_string_lossy();
         // File-local options: the next file starts afresh.
         let id = |n: Option<i64>| n.map_or("no".to_owned(), |n| n.to_string());
         let mut options = Vec::new();
+        let (source, device) = crate::playlist::mpv_source(path);
+        // mpv's path is then the protocol's: the image's is shown for it.
+        self.state.image_source = device.as_ref().map(|(_, v)| (source.clone(), v.clone()));
+        if let Some((name, value)) = &device {
+            // `%length%`: the value as it is, commas and all.
+            options.push(format!("{name}=%{}%{value}", value.len()));
+        }
         if let Some(t) = start {
             options.push(format!("start={t:.3}"));
-        } else if crate::playlist::is_dvd(Path::new(&*path)) {
+        } else if crate::playlist::is_dvd(path) {
             // A DVD from its start begins as a player does it: what the
             // disc plays first, then its menu. A position left in it goes
             // on in its longest title, as without the option.
@@ -1510,7 +1525,7 @@ impl Player {
         // The index (-1) comes before the options since mpv 0.38.
         let options = options.join(",");
         self.mpv
-            .command(LOAD, &["loadfile", &path, "replace", "-1", &options]);
+            .command(LOAD, &["loadfile", &source, "replace", "-1", &options]);
         self.state.paused = false;
         self.state.eof = false;
         // Not the file before's: what waits for the new file's tracks and
@@ -2871,7 +2886,7 @@ mod tests {
             eprintln!("METALMPV_DISC is not set");
             return;
         };
-        // A folder, or an image (`.iso`) mpv opens as the disc itself.
+        // A folder, or an image (`.iso`, `.img`).
         let folder = Path::new(&folder);
         let disc = if folder.is_file() {
             assert!(
@@ -2905,7 +2920,24 @@ mod tests {
                 && s.time.is_some_and(|t| t > 0.0)
         };
         assert!(wait(&mut player, &ready), "the disc did not play");
+        if player.state.disc_menu {
+            // The Matrix's tenth: its longest title's commands go to a menu.
+            eprintln!("the longest title went to a menu: nothing more to try");
+            return;
+        }
         let s = &player.state;
+        // The file's path, an image's too (a `.img` plays by `dvd://`).
+        // mpv turns a file's slashes into backslashes.
+        let slashes = |p: &str| p.replace('/', "\\");
+        assert_eq!(
+            s.path.as_deref().map(slashes),
+            Some(slashes(&disc.to_string_lossy()))
+        );
+        assert!(
+            s.editions.len() > 1 || s.edition.is_some(),
+            "the disc's titles, not a list of its files: {:?}",
+            s.editions
+        );
         eprintln!(
             "playing in {:?}: {:.0} s, {} chapters",
             started.elapsed(),
@@ -3036,8 +3068,13 @@ mod tests {
         };
         let started = std::time::Instant::now();
         player.load(&disc, None, Some(off));
+        // What the disc plays first may take half a minute (Alien's bonus
+        // disc: 26 s). `disc-menu-active` comes a moment before the
+        // menu's `current-edition`.
         assert!(
-            wait(&mut player, 20, &|s| s.disc_menu && s.edition.is_some()),
+            wait(&mut player, 60, &|s| s.disc_menu
+                && s.edition.is_some()
+                && s.edition == s.disc_menu_id),
             "no menu"
         );
         eprintln!("menu in {:?}", started.elapsed());
@@ -3061,16 +3098,23 @@ mod tests {
             let happened = happened.borrow();
             assert!(!happened.contains(&Happened::Eof), "{happened:?}");
         }
-        // The longest title, the menu from it, the title again.
+        // The longest title, the menu from it, the title again. A disc may
+        // send a title elsewhere: the Matrix's tenth plays its first title
+        // for its longest (its commands, as without the menu).
         let longest = crate::editions::longest(&player.state.editions).expect("titles");
         player.set_edition(longest);
         assert!(
-            wait(&mut player, 20, &|s| !s.disc_menu
-                && s.edition == Some(longest)),
-            "the longest title: {:?}",
-            player.state.edition
+            wait(&mut player, 20, &|s| !s.disc_menu && s.edition.is_some()),
+            "a title from the menu"
         );
-        assert!(!player.state.other_edition());
+        // The commands may pass through a title or two first.
+        wait(&mut player, 1, &|_| false);
+        let title = player.state.edition;
+        if title == Some(longest) {
+            assert!(!player.state.other_edition());
+        } else {
+            eprintln!("the longest title {longest} went to {title:?}");
+        }
         assert!(
             wait(&mut player, 10, &|s| s.sid_no),
             "the subtitles off again after the menu"
@@ -3082,10 +3126,14 @@ mod tests {
             wait(&mut player, 20, &|s| s.disc_menu),
             "no root menu from the title"
         );
+        if title != Some(longest) {
+            // Sent elsewhere once, by what was played before: no telling
+            // where it goes now (the Matrix's tenth: to a menu).
+            return;
+        }
         player.set_edition(longest);
         assert!(
-            wait(&mut player, 20, &|s| !s.disc_menu
-                && s.edition == Some(longest)),
+            wait(&mut player, 20, &|s| !s.disc_menu && s.edition == title),
             "the title again"
         );
     }

@@ -339,13 +339,14 @@ fn run(
         format!("lavfi=[{even}]")
     };
     options.push(("vf", graph));
+    let (source, device) = crate::playlist::mpv_source(&request.input);
+    options.extend(device);
     let options: Vec<(&str, &str)> = options.iter().map(|(n, v)| (*n, v.as_str())).collect();
     let mut mpv = Mpv::new(api, &options).map_err(Failure::Mpv)?;
     mpv.request_log_messages("info");
     mpv.observe(TIME_POS, "time-pos", sys::MPV_FORMAT_DOUBLE);
-    let input = request.input.to_string_lossy();
     let start = format!("start={:.3}", request.from);
-    mpv.command(LOAD, &["loadfile", &input, "replace", "-1", &start]);
+    mpv.command(LOAD, &["loadfile", &source, "replace", "-1", &start]);
     log::info!(
         "saving {:.1}–{:.1} s of {} as {:?} into {}",
         request.from,

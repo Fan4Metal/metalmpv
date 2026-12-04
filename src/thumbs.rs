@@ -271,12 +271,13 @@ fn run(
         ("cache", "no"),
     ];
     let picture = request.picture.iter().map(|(k, v)| (*k, v.as_str()));
-    let options: Vec<(&str, &str)> = options.into_iter().chain(picture).collect();
+    let (source, device) = crate::playlist::mpv_source(&request.input);
+    let device = device.as_ref().map(|(n, v)| (*n, v.as_str()));
+    let options: Vec<(&str, &str)> = options.into_iter().chain(picture).chain(device).collect();
     let mut mpv = Mpv::new(api, &options)?;
     mpv.request_log_messages("error");
-    let input = request.input.to_string_lossy();
     let started = Instant::now();
-    mpv.command(LOAD, &["loadfile", &input, "replace"]);
+    mpv.command(LOAD, &["loadfile", &source, "replace"]);
 
     let mut params: Option<Params> = None;
     let mut shown_first = false;
