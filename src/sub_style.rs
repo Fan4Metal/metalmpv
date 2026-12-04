@@ -251,7 +251,7 @@ pub fn clean(text: &str) -> String {
 
 impl SubStyle {
     /// mpv's properties and their values.
-    pub fn options(&self) -> [(&'static str, String); 11] {
+    pub fn options(&self) -> [(&'static str, String); 12] {
         let font = if self.font.is_empty() {
             "sans-serif"
         } else {
@@ -287,6 +287,8 @@ impl SubStyle {
                 "secondary-sub-pos",
                 format!("{:.0}", (100.0 - self.pos).clamp(0.0, 100.0)),
             ),
+            // mpv scales them on their own; the rest of the style is shared.
+            ("secondary-sub-scale", format!("{:.2}", self.scale / 100.0)),
         ]
     }
 }
@@ -346,6 +348,7 @@ mod tests {
                 ("sub-border-style", "outline-and-shadow".to_owned()),
                 ("sub-margin-y", "0".to_owned()),
                 ("secondary-sub-pos", "10".to_owned()),
+                ("secondary-sub-scale", "1.50".to_owned()),
             ]
         );
         assert_eq!(SubStyle::default().options()[0].1, "sans-serif");
