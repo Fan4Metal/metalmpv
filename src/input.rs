@@ -4,6 +4,7 @@
 //! Russian layout too.
 
 use crate::keymap::{Chord, Keymap};
+use crate::tracks::Kind;
 
 /// What a key, a button or a menu asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,6 +123,8 @@ pub enum Cmd {
     LoadSubtitles,
     /// Sound from a file of its own, as an audio track.
     LoadAudio,
+    /// Take away a track loaded from a file of its own.
+    RemoveTrack(Kind, i64),
     /// Go to the start of chapter `n` (from 0).
     Chapter(usize),
     /// Play edition `id` (mpv's): a disc's title, a file's edition.

@@ -575,6 +575,18 @@ pub fn columns(p: &Painter, o: Pos2, s: f32, c: Color32, two: bool) {
     }
 }
 
+/// A screen with a line of text at its top: the second subtitles, shown
+/// there. The line is short and thick, a subtitle's, unlike `columns`'s tab.
+pub fn sub_top(p: &Painter, o: Pos2, s: f32, c: Color32) {
+    let pane = egui::Rect::from_center_size(o, vec2(2.0 * s, 1.5 * s));
+    p.rect_stroke(pane, 1.5, Stroke::new(1.2, c), egui::StrokeKind::Middle);
+    let y = pane.top() + 0.42 * s;
+    p.line_segment(
+        [pos2(o.x - 0.55 * s, y), pos2(o.x + 0.55 * s, y)],
+        Stroke::new(0.32 * s, c),
+    );
+}
+
 /// A tick: done.
 pub fn check(p: &Painter, o: Pos2, s: f32, c: Color32) {
     p.add(Shape::line(

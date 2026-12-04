@@ -444,6 +444,11 @@ impl App {
             }
             Cmd::LoadSubtitles => self.pick_subtitles(ctx),
             Cmd::LoadAudio => self.pick_audio(ctx),
+            Cmd::RemoveTrack(kind, id) => {
+                if let Some(player) = &mut self.player {
+                    player.remove_track(kind, id);
+                }
+            }
             Cmd::Minimize => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
             Cmd::ToggleMaximize => {
                 if !frameless::is_fullscreen(ctx) {

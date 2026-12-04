@@ -83,10 +83,9 @@ const ROW_TWO: f32 = 44.0;
 /// or past the room the window has over its button, never under `MIN_LIST`.
 const MAX_LIST: f32 = 480.0;
 const MIN_LIST: f32 = 90.0;
-/// The height under each list: Load from a file.
-const LOAD_ROW: f32 = 36.0;
 
-/// The lists as tabs, the button for two columns at their right.
+/// The lists as tabs, the buttons to add a track of the tab shown and for
+/// two columns at their right.
 fn tabbed(
     ui: &mut Ui,
     all: &[Track],
@@ -98,7 +97,14 @@ fn tabbed(
     ui.set_width(COLUMN);
     ui.horizontal(|ui| {
         let labels = [tr!("Audio", "Звук"), tr!("Subtitles", "Субтитры")];
-        popover::tabs(ui, &labels, tab, COLUMN - TOOL - 8.0, "tracks_tab");
+        let gap = ui.spacing().item_spacing.x;
+        popover::tabs(
+            ui,
+            &labels,
+            tab,
+            COLUMN - 2.0 * TOOL - gap - 8.0,
+            "tracks_tab",
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let tip = tr!(
                 "Two columns: the sound and the subtitles side by side",
@@ -107,6 +113,8 @@ fn tabbed(
             if super::tool(ui, tip, true, |p, o, c| icons::columns(p, o, 6.5, c, true)).clicked() {
                 *wide = true;
             }
+            let kind = if *tab == 0 { Kind::Audio } else { Kind::Sub };
+            add_button(ui, kind, &mut out);
         });
     });
     ui.add_space(6.0);
@@ -135,20 +143,28 @@ fn tabbed(
     out
 }
 
-/// The lists side by side, under titles drawn as tabs shown, the button
-/// back to tabs at the right of the second.
+/// The lists side by side, under titles drawn as tabs shown, each with the
+/// button to add a track at its right, the button back to tabs at the right
+/// of the second.
 fn columns(ui: &mut Ui, all: &[Track], wide: &mut bool, room: impl Fn(&Ui) -> f32) -> Vec<Cmd> {
     let mut out = Vec::new();
     ui.set_width(WIDTH);
     ui.horizontal(|ui| {
-        title_as_tab(ui, tr!("Audio", "Звук"), COLUMN);
-        ui.add_space(13.0 - ui.spacing().item_spacing.x);
-        title_as_tab(ui, tr!("Subtitles", "Субтитры"), COLUMN - TOOL - 8.0);
+        let gap = ui.spacing().item_spacing.x;
+        title_as_tab(ui, tr!("Audio", "Звук"), COLUMN - TOOL - gap);
+        add_button(ui, Kind::Audio, &mut out);
+        ui.add_space(13.0 - gap);
+        title_as_tab(
+            ui,
+            tr!("Subtitles", "Субтитры"),
+            COLUMN - 2.0 * TOOL - gap - 8.0,
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let tip = tr!("Back to tabs", "Обратно во вкладки");
             if super::tool(ui, tip, true, |p, o, c| icons::columns(p, o, 6.5, c, false)).clicked() {
                 *wide = false;
             }
+            add_button(ui, Kind::Sub, &mut out);
         });
     });
     ui.add_space(6.0);
@@ -177,10 +193,9 @@ fn columns(ui: &mut Ui, all: &[Track], wide: &mut bool, room: impl Fn(&Ui) -> f3
 fn column(ui: &mut Ui, all: &[Track], kind: Kind, room: f32, out: &mut Vec<Cmd>) {
     let audio = kind == Kind::Audio;
     let list = tracks::of_kind(all, kind);
-    let below = LOAD_ROW;
     egui::ScrollArea::vertical()
         .id_salt(("tracks", audio))
-        .max_height((room - below).clamp(MIN_LIST, MAX_LIST))
+        .max_height(room.clamp(MIN_LIST, MAX_LIST))
         .auto_shrink([false, true])
         .show(ui, |ui| {
             if !audio {
@@ -200,17 +215,73 @@ fn column(ui: &mut Ui, all: &[Track], kind: Kind, room: f32, out: &mut Vec<Cmd>)
             }
             for (i, t) in list.iter().enumerate() {
                 let name = format!("{}. {}", i + 1, t.name_in(lang(), i + 1));
-                let badges = t.badges_in(lang());
+                let mut badges = t.badges_in(lang());
+                if t.secondary {
+                    badges.insert(0, tr!("at the top", "вверху").into());
+                }
                 let tip = if badges.is_empty() {
                     name.clone()
                 } else {
                     format!("{name}\n{}", badges.join(" · "))
                 };
-                let reserve = if audio { 0.0 } else { SECOND + 4.0 };
+                // The buttons at the right: the removal of a track loaded
+                // from a file of its own, at the edge; the second subtitles',
+                // on any subtitles but those at the bottom.
+                let second = !audio && !t.selected;
+                let marks = usize::from(t.external) + usize::from(second);
+                let reserve = marks as f32 * (MARK + MARK_GAP);
                 let response = row(ui, t.selected, &name, &badges, Some(&tip), reserve);
-                if !audio && second_mark(ui, &response, t, badges.is_empty()) {
-                    out.push(Cmd::SelectSecondSub((!t.secondary).then_some(t.id)));
-                } else if response.clicked() && !t.selected {
+                let single = badges.is_empty();
+                let mut used = false;
+                if t.external {
+                    let tip = if audio {
+                        tr!(
+                            "Remove this sound, loaded from a file of its own",
+                            "Убрать этот звук, подключённый из отдельного файла"
+                        )
+                    } else {
+                        tr!(
+                            "Remove these subtitles, loaded from a file of their own",
+                            "Убрать эти субтитры, подключённые из отдельного файла"
+                        )
+                    };
+                    let mark = Mark {
+                        slot: 0,
+                        single,
+                        id: ui.id().with(("remove_track", audio, t.id)),
+                        tip,
+                        on: false,
+                    };
+                    if mark.show(ui, &response, |p, o, c| icons::close(p, o, 4.0, c)) {
+                        out.push(Cmd::RemoveTrack(kind, t.id));
+                        used = true;
+                    }
+                }
+                if second {
+                    let tip = if t.secondary {
+                        tr!(
+                            "The second subtitles, at the top: a click turns them off",
+                            "Вторые субтитры, вверху: щелчок выключает"
+                        )
+                    } else {
+                        tr!(
+                            "Show as the second subtitles, at the top",
+                            "Показывать вторыми субтитрами, вверху"
+                        )
+                    };
+                    let mark = Mark {
+                        slot: usize::from(t.external),
+                        single,
+                        id: ui.id().with(("second_subs", t.id)),
+                        tip,
+                        on: t.secondary,
+                    };
+                    if mark.show(ui, &response, |p, o, c| icons::sub_top(p, o, 6.0, c)) {
+                        out.push(Cmd::SelectSecondSub((!t.secondary).then_some(t.id)));
+                        used = true;
+                    }
+                }
+                if !used && response.clicked() && !t.selected {
                     out.push(if audio {
                         Cmd::SelectAudio(t.id)
                     } else {
@@ -219,28 +290,30 @@ fn column(ui: &mut Ui, all: &[Track], kind: Kind, room: f32, out: &mut Vec<Cmd>)
                 }
             }
         });
-    ui.add_space(6.0);
-    let text = tr!("Load from a file…", "Загрузить из файла…");
-    let tip = if audio {
-        tr!(
-            "Sound from a file of its own (MKA, AC3, DTS, …), such as a dubbing",
-            "Звук из отдельного файла (MKA, AC3, DTS, …), например озвучка"
+}
+
+/// The button of a column's head that adds a track of `kind` from a file
+/// of its own.
+fn add_button(ui: &mut Ui, kind: Kind, out: &mut Vec<Cmd>) {
+    let (tip, cmd) = if kind == Kind::Audio {
+        (
+            tr!(
+                "Add sound from a file (MKA, AC3, DTS, …), such as a dubbing",
+                "Добавить звук из файла (MKA, AC3, DTS, …), например озвучку"
+            ),
+            Cmd::LoadAudio,
         )
     } else {
-        tr!(
-            "Subtitles from a file of their own (SRT, ASS, …)",
-            "Субтитры из отдельного файла (SRT, ASS, …)"
+        (
+            tr!(
+                "Add subtitles from a file (SRT, ASS, …)",
+                "Добавить субтитры из файла (SRT, ASS, …)"
+            ),
+            Cmd::LoadSubtitles,
         )
     };
-    if super::picture::icon_button(ui, icons::open, text, None, |b| b)
-        .on_hover_text(tip)
-        .clicked()
-    {
-        out.push(if audio {
-            Cmd::LoadAudio
-        } else {
-            Cmd::LoadSubtitles
-        });
+    if super::tool(ui, tip, true, |p, o, c| icons::plus(p, o, 5.0, c)).clicked() {
+        out.push(cmd);
     }
 }
 
@@ -266,70 +339,66 @@ fn title_as_tab(ui: &mut Ui, title: &str, width: f32) {
     popover::underline(painter, tab);
 }
 
-/// The width of a subtitle row's mark for the second subtitles.
-const SECOND: f32 = 22.0;
+/// The width of a button at a row's right, and the gap between two.
+const MARK: f32 = 22.0;
+const MARK_GAP: f32 = 2.0;
 
-/// A subtitle row's mark at its right, "2": filled while the track is the
-/// second subtitles (at the top), a ring to make it them while the row is
-/// pointed at; none on the subtitles at the bottom, which cannot be. Over
-/// the row (drawn after it, so it takes the click); whether it was clicked.
-fn second_mark(ui: &mut Ui, row: &Response, t: &Track, single: bool) -> bool {
-    if t.selected {
-        return false;
-    }
-    let y = if single {
-        row.rect.center().y
-    } else {
-        row.rect.top() + 13.0
-    };
-    let rect = Rect::from_center_size(
-        pos2(row.rect.right() - 6.0 - SECOND / 2.0, y),
-        vec2(SECOND, 18.0),
-    );
-    let response = ui
-        .interact(rect, ui.id().with(("second_subs", t.id)), Sense::CLICK)
-        .on_hover_text(if t.secondary {
-            tr!(
-                "The second subtitles, at the top: a click turns them off",
-                "Вторые субтитры, сверху: щелчок выключает"
-            )
+/// A button at the right of a row, on its name's line: shown while the row
+/// is pointed at, a ring while the button is, filled while `on`. Over the
+/// row (made after it, so it takes the click).
+struct Mark {
+    /// Counted from the row's right edge.
+    slot: usize,
+    /// The row has a name only, no badges.
+    single: bool,
+    id: egui::Id,
+    tip: &'static str,
+    on: bool,
+}
+
+impl Mark {
+    /// Whether it was clicked.
+    fn show(
+        self,
+        ui: &mut Ui,
+        row: &Response,
+        paint: impl FnOnce(&egui::Painter, egui::Pos2, Color32),
+    ) -> bool {
+        let y = if self.single {
+            row.rect.center().y
         } else {
-            tr!(
-                "Show as the second subtitles, at the top",
-                "Показывать вторыми субтитрами, сверху"
-            )
-        });
-    let painter = ui.painter();
-    let pointed = row.hovered() || response.hovered();
-    let text_color = if t.secondary {
-        painter.rect_filled(rect, 4.0, style::accent_hover());
-        style::TEXT_BRIGHT
-    } else if pointed {
-        let color = if response.hovered() {
-            style::TEXT_BRIGHT
-        } else {
-            style::text_weak()
+            row.rect.top() + 13.0
         };
-        painter.rect_stroke(rect, 4.0, Stroke::new(1.2, color), egui::StrokeKind::Inside);
-        color
-    } else {
-        return false;
-    };
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        "2",
-        FontId::proportional(12.5),
-        text_color,
-    );
-    response.clicked()
+        let x = row.rect.right() - 6.0 - MARK / 2.0 - self.slot as f32 * (MARK + MARK_GAP);
+        let rect = Rect::from_center_size(pos2(x, y), vec2(MARK, 18.0));
+        let response = ui
+            .interact(rect, self.id, Sense::CLICK)
+            .on_hover_text(self.tip);
+        // The row itself is not hovered while another of its buttons is.
+        let pointed = ui.rect_contains_pointer(row.rect);
+        let painter = ui.painter();
+        let color = if self.on {
+            painter.rect_filled(rect, 4.0, style::accent_hover());
+            style::TEXT_BRIGHT
+        } else if response.hovered() {
+            let stroke = Stroke::new(1.2, style::TEXT_BRIGHT);
+            painter.rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Inside);
+            style::TEXT_BRIGHT
+        } else if pointed {
+            style::text_weak()
+        } else {
+            return false;
+        };
+        paint(painter, rect.center(), color);
+        response.clicked()
+    }
 }
 
 /// A row: a radio mark, the name (the language first) and under it the
 /// badges (format, channels, marks), plain text on a light ground, so that
 /// they read as clearly as the name. A long name is cut; badges past the
 /// column are left out; `tip` holds the whole text; `reserve` is kept free
-/// at the right (the second subtitles' mark).
+/// at the right of the name (the buttons, `Mark`).
 fn row(
     ui: &mut Ui,
     selected: bool,
@@ -396,7 +465,8 @@ fn row(
         let galley = ui
             .fonts_mut(|f| f.layout_no_wrap(badge.clone(), FontId::proportional(12.0), text_color));
         let size = vec2(galley.size().x + 10.0, 17.0);
-        if x + size.x > right {
+        // The buttons are on the name's line: the badges take the width.
+        if x + size.x > rect.right() - 6.0 {
             break;
         }
         let r = Rect::from_min_size(pos2(x, badge_y - size.y / 2.0), size);

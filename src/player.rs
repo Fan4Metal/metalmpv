@@ -2034,6 +2034,40 @@ impl Player {
         }
     }
 
+    /// Take away track `id` of `kind` loaded from a file of its own
+    /// (`sub-remove`, `audio-remove`); the file's own tracks stay. The sound
+    /// playing gives way first to another, the file's own before an added
+    /// one: mpv would leave none. Gone at once; `track-list` confirms it.
+    pub fn remove_track(&mut self, kind: Kind, id: i64) {
+        let command = match kind {
+            Kind::Audio => "audio-remove",
+            Kind::Sub => "sub-remove",
+            Kind::Video => return,
+        };
+        let Some(track) = self
+            .state
+            .tracks
+            .iter()
+            .find(|t| t.kind == kind && t.id == id && t.external)
+        else {
+            return;
+        };
+        if kind == Kind::Audio && track.selected {
+            let other = tracks::of_kind(&self.state.tracks, Kind::Audio)
+                .into_iter()
+                .filter(|t| t.id != id)
+                .min_by_key(|t| t.external)
+                .map(|t| t.id);
+            if other.is_some() {
+                self.select_track(Kind::Audio, other);
+            }
+        }
+        self.mpv.command(0, &[command, &id.to_string()]);
+        self.state
+            .tracks
+            .retain(|t| !(t.kind == kind && t.id == id));
+    }
+
     /// Show subtitle track `id` as the second subtitles, at the top
     /// (`None`: none). Not the subtitles at the bottom, which the menus
     /// do not offer. Shown at once; `track-list` confirms it.
@@ -3108,6 +3142,82 @@ mod tests {
     /// The second subtitles (`secondary-sid`): `track-list` tells them apart
     /// from those at the bottom; made the first, they are the second no
     /// more; the next file starts without them.
+    /// Tracks of files of their own taken away, the sound playing giving
+    /// way to the file's own.
+    /// `cargo test remove_external_tracks -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs vendor/libmpv"]
+    fn remove_external_tracks() {
+        let sample = crate::samples::video();
+        let mut player = Player::headless();
+        let wait = |player: &mut Player, until: &dyn Fn(&State) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                player.poll();
+                if until(&player.state) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            false
+        };
+        // Let mpv's answers in: the list then is mpv's, not only ours.
+        let settle = |player: &mut Player| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+            while std::time::Instant::now() < until {
+                player.poll();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        let dir = std::env::temp_dir().join(format!("metalmpv_remove_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let srt = dir.join("added.srt");
+        std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:03,000\nAdded\n").unwrap();
+        player.load(Path::new(&sample), Some(1.0), None);
+        assert!(wait(&mut player, &|s| !s.tracks.is_empty() && !s.idle));
+        player.add_audio(Path::new(&crate::samples::mp3()));
+        player.add_subtitles(&srt);
+        let added = |kind: Kind| {
+            move |s: &State| tracks::selected(&s.tracks, kind).is_some_and(|t| t.external)
+        };
+        assert!(wait(&mut player, &|s| added(Kind::Audio)(s)
+            && added(Kind::Sub)(s)));
+        let external = |s: &State, kind: Kind| {
+            s.tracks
+                .iter()
+                .filter(|t| t.kind == kind && t.external)
+                .map(|t| t.id)
+                .collect::<Vec<_>>()
+        };
+        for id in external(&player.state, Kind::Audio) {
+            player.remove_track(Kind::Audio, id);
+        }
+        settle(&mut player);
+        assert!(external(&player.state, Kind::Audio).is_empty());
+        assert!(
+            tracks::selected(&player.state.tracks, Kind::Audio).is_some_and(|t| !t.external),
+            "the file's own sound plays"
+        );
+        let sub = tracks::selected(&player.state.tracks, Kind::Sub)
+            .unwrap()
+            .id;
+        // The file's own are not taken away.
+        let own = tracks::of_kind(&player.state.tracks, Kind::Sub)[0].id;
+        player.remove_track(Kind::Sub, own);
+        player.remove_track(Kind::Sub, sub);
+        settle(&mut player);
+        assert!(external(&player.state, Kind::Sub).is_empty());
+        assert!(
+            player
+                .state
+                .tracks
+                .iter()
+                .any(|t| t.kind == Kind::Sub && t.id == own)
+        );
+        assert!(tracks::selected(&player.state.tracks, Kind::Sub).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// `cargo test second_subtitles -- --ignored --nocapture`
     #[test]
     #[ignore = "needs vendor/libmpv"]
