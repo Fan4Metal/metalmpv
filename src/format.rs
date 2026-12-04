@@ -295,6 +295,8 @@ pub enum Osd {
     },
     /// The second subtitles chosen (at the top), or none.
     SecondSubs(Option<String>),
+    /// The position put on the clipboard.
+    TimeCopied(String),
     /// A move to the start of chapter `number` (from 1), named by its title
     /// if it has one.
     Chapter {
@@ -449,6 +451,8 @@ impl Osd {
                 (None, false) => "[ Second subtitles off ]".into(),
                 (None, true) => "[ Вторые субтитры выключены ]".into(),
             },
+            Osd::TimeCopied(t) if ru => format!("[ Время {t} скопировано ]"),
+            Osd::TimeCopied(t) => format!("[ Time {t} copied ]"),
             Osd::Chapter { number, title } => {
                 let chapter = if ru { "Глава" } else { "Chapter" };
                 match title {
@@ -883,6 +887,14 @@ mod tests {
         assert_eq!(
             Osd::SecondSubs(None).text_in(Lang::En),
             "[ Second subtitles off ]"
+        );
+        assert_eq!(
+            Osd::TimeCopied("1:23:45".into()).text_in(Lang::Ru),
+            "[ Время 1:23:45 скопировано ]"
+        );
+        assert_eq!(
+            Osd::TimeCopied("23:45".into()).text_in(Lang::En),
+            "[ Time 23:45 copied ]"
         );
         let chapter = |title: Option<&str>| Osd::Chapter {
             number: 3,

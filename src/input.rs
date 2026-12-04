@@ -161,6 +161,8 @@ pub enum Cmd {
     /// Put the frame on screen on the clipboard, as `SaveFrame` saves it
     /// (`Ctrl+C`, `Ctrl+Insert`).
     CopyFrame,
+    /// The position playing on the clipboard as text (`1:23:45`).
+    CopyTime,
     /// Save a video map of the file playing, its frames in a grid on one
     /// picture, into the frames' folder (`Ctrl+M`, `video_map.rs`).
     SaveVideoMap,

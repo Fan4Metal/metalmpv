@@ -66,6 +66,19 @@ impl App {
         }
     }
 
+    /// The position playing on the clipboard as text, as the bar shows it
+    /// (`1:23:45`, `23:45` under an hour, the hours kept in a file of an hour
+    /// or more), said even with the OSD off, as the frame's copy is.
+    pub(super) fn copy_time(&mut self, ctx: &egui::Context, state: &State) {
+        let Some(time) = state.time.filter(|t| t.is_finite() && !state.idle) else {
+            return;
+        };
+        let long = state.duration.is_some_and(|d| d >= 3600.0);
+        let text = crate::format::time(Some(time), long);
+        ctx.copy_text(text.clone());
+        self.osd.show_always(Osd::TimeCopied(text));
+    }
+
     /// mpv gave the frame asked for by [`Self::copy_frame`], or could not:
     /// turned as shown and on the clipboard from a thread of its own (a 4K
     /// picture takes a while there), which [`Self::follow_frame_copy`]

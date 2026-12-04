@@ -232,6 +232,8 @@ A DVD opened from its start shows what the disc plays first (warnings, logos) an
 
 `Ctrl+G` or **Go to time…** in the picture's context menu opens a window with the position playing in its field, selected, so that a time typed replaces it. The field takes `1:23:45`, `83:20`, a number of seconds (`5000`), a fraction after a point or a comma (`1:23,5`), a share of the file (`50%`), or a move from the position playing (`+30`, `-1:00`, `+10%`); under the field the window shows the time this names, with its share of the file, or says that the text is not a time in this file. `Enter` or **Go** moves there to the exact frame; a time past the end goes to the end.
 
+`Ctrl+Shift+C`, **Copy the time** in the picture's context menu or in the context menu of the time in the control bar puts the position playing on the clipboard as text, as the bar shows it (`23:45`, or `1:23:45` in a file of an hour or more), to refer to a moment; the OSD says so. Such a time can be pasted into this window.
+
 ### Bookmarks
 
 `Ctrl+B` or **Bookmarks → Add a bookmark here** in the picture's context menu keeps the file playing and the position. The **Bookmarks** submenu lists them, the latest first, each by the file's name and the time with a thin line under it showing where in the file it is, those of the file playing marked: a click goes there, in the file playing at once, else playing its file from that place (its playlist entry, or the file opened); the cross beside one deletes it, and **Delete all bookmarks** deletes them all. Up to 30 are kept between runs, the oldest giving way; Reset in the settings keeps them.
@@ -417,6 +419,7 @@ The keys below are the defaults; they can be changed in the settings (**Keyboard
 | `C` / `X` / `Z` | Faster / slower / normal speed (0.25× to 4×, the voice keeps its pitch; also the **Speed** submenu of the context menu) |
 | `Tab` | Shows the position, the duration and the chapter playing on the screen, going on while it is shown |
 | `Ctrl+G` | Go to time: a window for a time in the file |
+| `Ctrl+Shift+C` | Copy the time playing to the clipboard (`1:23:45`) |
 | `Ctrl+B` | Add a bookmark at the position playing (the **Bookmarks** submenu of the context menu) |
 | `[` / `]` | A-B repeat: start / end at the position playing |
 | `\` | A-B repeat off |

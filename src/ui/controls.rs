@@ -171,9 +171,7 @@ fn full(ui: &mut Ui, mut bar: Bar<'_>) -> Vec<Cmd> {
     );
     if time_rect.width() > 60.0 {
         let galley = time_galley(ui, &bar);
-        if time(ui, time_rect, galley) {
-            out.push(Cmd::CycleTime);
-        }
+        out.extend(time(ui, time_rect, galley));
     }
 
     // The volume and fullscreen, right of the buttons.
@@ -278,9 +276,7 @@ fn compact(ui: &mut Ui, mut bar: Bar<'_>) -> Vec<Cmd> {
     }
     if time_shown {
         let area = Rect::from_min_max(pos2(x + 6.0, row.top()), pos2(x + time_width, row.bottom()));
-        if time(ui, area, galley) {
-            out.push(Cmd::CycleTime);
-        }
+        out.extend(time(ui, area, galley));
         x += time_width;
     }
 
@@ -410,9 +406,10 @@ fn time_galley(ui: &Ui, bar: &Bar<'_>) -> std::sync::Arc<egui::Galley> {
         .layout_no_wrap(text, FontId::monospace(12.0), Color32::PLACEHOLDER)
 }
 
-/// The time at the left of `area`, cut to it; a click on it switches
-/// between both times, the elapsed and the remaining one (true).
-fn time(ui: &mut Ui, area: Rect, galley: std::sync::Arc<egui::Galley>) -> bool {
+/// The time at the left of `area`, cut to it: a click on it switches
+/// between both times, the elapsed and the remaining one; its context menu
+/// copies the position.
+fn time(ui: &mut Ui, area: Rect, galley: std::sync::Arc<egui::Galley>) -> Option<Cmd> {
     let text_rect = Align2::LEFT_CENTER.anchor_size(area.left_center(), galley.size());
     let response = ui
         .interact(
@@ -430,7 +427,16 @@ fn time(ui: &mut Ui, area: Rect, galley: std::sync::Arc<egui::Galley>) -> bool {
         style::text_weak()
     };
     ui.painter_at(area).galley(text_rect.min, galley, color);
-    response.clicked()
+    let mut cmd = response.clicked().then_some(Cmd::CycleTime);
+    response.context_menu(|ui| {
+        let button = egui::Button::new(tr!("Copy the time", "Копировать время"))
+            .shortcut_text(crate::keymap::shortcut(Cmd::CopyTime));
+        if ui.add(button).clicked() {
+            cmd = Some(Cmd::CopyTime);
+            ui.close();
+        }
+    });
+    cmd
 }
 
 /// Previous (`next` false) or next file.

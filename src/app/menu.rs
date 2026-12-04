@@ -82,6 +82,13 @@ pub(super) fn context_menu(
             tr!("Go to time…", "Перейти ко времени…").into(),
             Cmd::GoToTime,
         );
+        if state.time.is_some() {
+            item(
+                ui,
+                tr!("Copy the time", "Копировать время").into(),
+                Cmd::CopyTime,
+            );
+        }
     }
     item(
         ui,
