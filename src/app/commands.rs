@@ -50,12 +50,21 @@ impl App {
             }
             Cmd::Chapter(i) => {
                 // Exact, as mpv's own chapter seeks: a keyframe seek would
-                // land before the start, in the chapter before.
+                // land before the start, in the chapter before. On a DVD a
+                // chapter starts a cell, where a keyframe seek lands, and
+                // an exact one showed nothing new in a still gallery (its
+                // picture is a moment before the chapter's time), as MPC-HC
+                // plays the chapter itself.
                 if let Some(chapter) = state.chapters.get(i)
                     && let Some(player) = &mut self.player
                     && !player.state.idle
                 {
-                    player.seek_to(chapter.time, Seek::Exact);
+                    let mode = if player.state.dvd {
+                        Seek::Keyframe
+                    } else {
+                        Seek::Exact
+                    };
+                    player.seek_to(chapter.time, mode);
                     self.osd.show(Osd::Chapter {
                         number: i + 1,
                         title: chapter.title.clone(),
@@ -503,7 +512,14 @@ impl App {
                     match crate::chapters::step(&state.chapters, time, step > 0) {
                         Some(i) => self.run(ctx, frame, Cmd::Chapter(i)),
                         // Before the first chapter: the file's start.
-                        None if step < 0 => self.seek_to(0.0, Seek::Exact),
+                        None if step < 0 => self.seek_to(
+                            0.0,
+                            if state.dvd {
+                                Seek::Keyframe
+                            } else {
+                                Seek::Exact
+                            },
+                        ),
                         None => self.osd.show(Osd::Text(
                             tr!("[ The last chapter ]", "[ Это последняя глава ]").to_owned(),
                         )),
