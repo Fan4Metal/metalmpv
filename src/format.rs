@@ -293,6 +293,8 @@ pub enum Osd {
         audio: bool,
         now: Option<String>,
     },
+    /// The second subtitles chosen (at the top), or none.
+    SecondSubs(Option<String>),
     /// A move to the start of chapter `number` (from 1), named by its title
     /// if it has one.
     Chapter {
@@ -440,6 +442,12 @@ impl Osd {
                 (false, Some(t), true) => format!("[ Субтитры {t} ]"),
                 (false, None, false) => "[ Subtitles off ]".into(),
                 (false, None, true) => "[ Субтитры выключены ]".into(),
+            },
+            Osd::SecondSubs(now) => match (now, ru) {
+                (Some(t), false) => format!("[ Second subtitles {t} ]"),
+                (Some(t), true) => format!("[ Вторые субтитры {t} ]"),
+                (None, false) => "[ Second subtitles off ]".into(),
+                (None, true) => "[ Вторые субтитры выключены ]".into(),
             },
             Osd::Chapter { number, title } => {
                 let chapter = if ru { "Глава" } else { "Chapter" };
@@ -867,6 +875,14 @@ mod tests {
             }
             .text_in(Lang::En),
             "[ Subtitles off ]"
+        );
+        assert_eq!(
+            Osd::SecondSubs(Some("2/2: English (SRT)".into())).text_in(Lang::Ru),
+            "[ Вторые субтитры 2/2: English (SRT) ]"
+        );
+        assert_eq!(
+            Osd::SecondSubs(None).text_in(Lang::En),
+            "[ Second subtitles off ]"
         );
         let chapter = |title: Option<&str>| Osd::Chapter {
             number: 3,

@@ -251,7 +251,7 @@ pub fn clean(text: &str) -> String {
 
 impl SubStyle {
     /// mpv's properties and their values.
-    pub fn options(&self) -> [(&'static str, String); 10] {
+    pub fn options(&self) -> [(&'static str, String); 11] {
         let font = if self.font.is_empty() {
             "sans-serif"
         } else {
@@ -281,6 +281,12 @@ impl SubStyle {
             // 100 it only cuts the lines off at the edge: the height alone
             // places them (95 is where mpv's 100 was).
             ("sub-margin-y", "0".to_owned()),
+            // The second subtitles at the top as far from its edge as the
+            // first from the bottom (with no margin they touched it).
+            (
+                "secondary-sub-pos",
+                format!("{:.0}", (100.0 - self.pos).clamp(0.0, 100.0)),
+            ),
         ]
     }
 }
@@ -339,6 +345,7 @@ mod tests {
                 ("sub-shadow-offset", "0.00".to_owned()),
                 ("sub-border-style", "outline-and-shadow".to_owned()),
                 ("sub-margin-y", "0".to_owned()),
+                ("secondary-sub-pos", "10".to_owned()),
             ]
         );
         assert_eq!(SubStyle::default().options()[0].1, "sans-serif");

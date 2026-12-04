@@ -346,6 +346,7 @@ const PREFER_LAST_TRACKS: &str = "prefer_last_tracks";
 const STAY_IN_INCOMPLETE: &str = "stay_in_incomplete";
 const LAST_AUDIO: &str = "last_audio";
 const LAST_SUB: &str = "last_sub";
+const LAST_SECOND_SUB: &str = "last_second_sub";
 const RECENT: &str = "recent_files";
 const BOOKMARKS: &str = "bookmarks";
 const REMEMBER_RECENT: &str = "remember_recent";
@@ -651,6 +652,8 @@ pub struct Settings {
     /// `Some(None)` for none). Not settings, so Reset keeps them.
     pub last_audio: Option<Likeness>,
     pub last_sub: Option<Option<Likeness>>,
+    /// The second subtitles last chosen by hand (`None`: none).
+    pub last_second_sub: Option<Likeness>,
     /// The start screen lists the files played last ([`Self::recent`]);
     /// off, none are kept.
     pub remember_recent: bool,
@@ -755,6 +758,7 @@ impl Default for Settings {
             stay_in_incomplete: true,
             last_audio: None,
             last_sub: None,
+            last_second_sub: None,
             remember_recent: true,
             restore_playlist: true,
             recent: Vec::new(),
@@ -1087,6 +1091,7 @@ impl Settings {
                 "off" => Some(None),
                 v => Likeness::parse(v).map(Some),
             }),
+            last_second_sub: get(LAST_SECOND_SUB).as_deref().and_then(Likeness::parse),
             remember_recent: flag(REMEMBER_RECENT, d.remember_recent),
             restore_playlist: flag(RESTORE_PLAYLIST, d.restore_playlist),
             recent: get(RECENT)
@@ -1275,6 +1280,10 @@ impl Settings {
             Some(Some(like)) => storage.set_string(LAST_SUB, like.to_text()),
             Some(None) => storage.set_string(LAST_SUB, "off".into()),
             None => storage.remove_string(LAST_SUB),
+        }
+        match &self.last_second_sub {
+            Some(like) => storage.set_string(LAST_SECOND_SUB, like.to_text()),
+            None => storage.remove_string(LAST_SECOND_SUB),
         }
         storage.set_string(REMEMBER_RECENT, self.remember_recent.to_string());
         storage.set_string(RESTORE_PLAYLIST, self.restore_playlist.to_string());
@@ -1534,6 +1543,12 @@ mod tests {
                 commentary: true,
             }),
             last_sub: Some(None),
+            last_second_sub: Some(Likeness {
+                lang: Some("english".into()),
+                title: None,
+                forced: false,
+                commentary: false,
+            }),
             remember_recent: false,
             restore_playlist: false,
             recent: vec![PathBuf::from(r"D:\Films\a.mkv"), PathBuf::from(r"E:\b.mp4")],

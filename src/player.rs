@@ -1552,6 +1552,9 @@ impl Player {
             }
         }
         options.push("vid=auto".to_owned());
+        // The second subtitles are chosen by hand, or like the last
+        // (`App::pick_like_tracks`), once the tracks are known.
+        options.push("secondary-sid=no".to_owned());
         // A title chosen on a disc sets mpv's `edition` for the next file
         // too, as a track does.
         options.push("edition=auto".to_owned());
@@ -2013,6 +2016,14 @@ impl Player {
             Kind::Sub => "sid",
             Kind::Video => "vid",
         };
+        // One track in one place: the second subtitles made the first are
+        // the second no more (mpv took the choice and showed it nowhere).
+        if kind == Kind::Sub
+            && id.is_some()
+            && tracks::secondary(&self.state.tracks).map(|t| t.id) == id
+        {
+            self.select_secondary(None);
+        }
         let value = match id {
             Some(id) => Value::Int(id),
             None => Value::Str("no".into()),
@@ -2020,6 +2031,20 @@ impl Player {
         self.mpv.set(property, &value);
         for t in self.state.tracks.iter_mut().filter(|t| t.kind == kind) {
             t.selected = Some(t.id) == id;
+        }
+    }
+
+    /// Show subtitle track `id` as the second subtitles, at the top
+    /// (`None`: none). Not the subtitles at the bottom, which the menus
+    /// do not offer. Shown at once; `track-list` confirms it.
+    pub fn select_secondary(&mut self, id: Option<i64>) {
+        let value = match id {
+            Some(id) => Value::Int(id),
+            None => Value::Str("no".into()),
+        };
+        self.mpv.set("secondary-sid", &value);
+        for t in self.state.tracks.iter_mut().filter(|t| t.kind == Kind::Sub) {
+            t.secondary = Some(t.id) == id;
         }
     }
 
@@ -3078,6 +3103,82 @@ mod tests {
             "the next load kept the title"
         );
         assert!(!player.state.other_edition());
+    }
+
+    /// The second subtitles (`secondary-sid`): `track-list` tells them apart
+    /// from those at the bottom; made the first, they are the second no
+    /// more; the next file starts without them.
+    /// `cargo test second_subtitles -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs vendor/libmpv"]
+    fn second_subtitles() {
+        let sample = crate::samples::video();
+        let mut player = Player::headless();
+        let wait = |player: &mut Player, until: &dyn Fn(&State) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                player.poll();
+                if until(&player.state) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            false
+        };
+        let tracks = Tracks {
+            audio: Some(1),
+            sub: Some(1),
+            sub_file: None,
+            audio_file: None,
+        };
+        player.load(Path::new(&sample), Some(1.0), Some(tracks.clone()));
+        assert!(wait(&mut player, &|s| !s.tracks.is_empty() && !s.idle));
+        let ids = |s: &State| {
+            (
+                tracks::selected(&s.tracks, Kind::Sub).map(|t| t.id),
+                tracks::secondary(&s.tracks).map(|t| t.id),
+            )
+        };
+        assert_eq!(ids(&player.state), (Some(1), None));
+        player.select_secondary(Some(2));
+        // What mpv tells, not only what was set here.
+        player.state.tracks.clear();
+        player
+            .mpv
+            .get(PLAYLIST + 900, "track-list", sys::MPV_FORMAT_NODE);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut told = Vec::new();
+        while told.is_empty() && std::time::Instant::now() < deadline {
+            while let Some(e) = player.mpv.next_event() {
+                if let Event::Property { id, value } = e
+                    && id == PLAYLIST + 900
+                {
+                    told = tracks::from_value(&value);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        player.state.tracks = told;
+        assert_eq!(ids(&player.state), (Some(1), Some(2)));
+        // The second made the first: none second.
+        player.select_track(Kind::Sub, Some(2));
+        assert!(
+            wait(&mut player, &|s| ids(s) == (Some(2), None)),
+            "{:?}",
+            ids(&player.state)
+        );
+        player.select_secondary(Some(1));
+        assert!(wait(&mut player, &|s| ids(s) == (Some(2), Some(1))));
+        // The next file: the second subtitles are chosen again, or not.
+        player.load(Path::new(&sample), Some(1.0), Some(tracks));
+        assert!(wait(&mut player, &|s| !s.tracks.is_empty()
+            && !s.idle
+            && s.opening.is_none()));
+        assert!(
+            wait(&mut player, &|s| ids(s) == (Some(1), None)),
+            "{:?}",
+            ids(&player.state)
+        );
     }
 
     /// A DVD in METALMPV_DISC (a folder or an image) from its start shows

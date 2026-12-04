@@ -436,6 +436,12 @@ impl App {
             }
             Cmd::SelectAudio(id) => self.select_track(Kind::Audio, Some(id)),
             Cmd::SelectSub(id) => self.select_track(Kind::Sub, id),
+            Cmd::SelectSecondSub(id) => self.select_second_sub(id),
+            Cmd::CycleSecondSubs => {
+                if let Some(id) = tracks::next_second(&state.tracks) {
+                    self.select_second_sub(id);
+                }
+            }
             Cmd::LoadSubtitles => self.pick_subtitles(ctx),
             Cmd::LoadAudio => self.pick_audio(ctx),
             Cmd::Minimize => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
@@ -832,6 +838,23 @@ impl App {
             audio: kind == Kind::Audio,
             now,
         });
+    }
+
+    /// Show subtitle track `id` as the second subtitles, at the top, or
+    /// none: chosen by hand, what the next new file is matched against.
+    pub(super) fn select_second_sub(&mut self, id: Option<i64>) {
+        let Some(player) = &mut self.player else {
+            return;
+        };
+        if player.state.idle {
+            return;
+        }
+        player.select_secondary(id);
+        let all = &player.state.tracks;
+        let track = id.and_then(|id| all.iter().find(|t| t.kind == Kind::Sub && t.id == id));
+        self.settings.last_second_sub = track.map(tracks::Likeness::of);
+        let now = track.map(|t| t.summary_in(crate::i18n::lang(), all));
+        self.osd.show(Osd::SecondSubs(now));
     }
 
     /// The next audio track, or the next subtitles (then none, then the

@@ -325,6 +325,7 @@ actions! {
     NextAudio "next_audio" Sound Cmd::CycleAudio, [Chord::key(Key::A)];
     NextSubs "next_subs" Sound Cmd::CycleSubs, [Chord::key(Key::S), Chord::key(Key::J)];
     SubsOnOff "subs_on_off" Sound Cmd::ToggleSubs, [Chord::key(Key::V)];
+    NextSecondSubs "next_second_subs" Sound Cmd::CycleSecondSubs, [Chord::shift(Key::S)];
     LoadSubs "load_subs" Sound Cmd::LoadSubtitles, [];
     LoadAudio "load_audio" Sound Cmd::LoadAudio, [];
     SubsLater "subs_later" Sound Cmd::SubDelay(1.0), [Chord::shift(Key::Period)];
@@ -504,6 +505,10 @@ impl Action {
                 "Следующие субтитры (затем выкл.)"
             ),
             Action::SubsOnOff => tr!("Subtitles off / on", "Субтитры выкл. / вкл."),
+            Action::NextSecondSubs => tr!(
+                "Next second subtitles, at the top (then off)",
+                "Следующие вторые субтитры, сверху (затем выкл.)"
+            ),
             Action::LoadSubs => tr!("Load subtitles from a file", "Загрузить субтитры из файла"),
             Action::LoadAudio => tr!(
                 "Load an audio track from a file",

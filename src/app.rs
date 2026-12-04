@@ -212,6 +212,9 @@ pub struct App {
     /// The file being loaded gets the tracks most like the last chosen
     /// (`prefer_last_tracks`), once it is loaded (`pick_ready`).
     pick_tracks: bool,
+    /// And the second subtitles most like the last chosen, even in a file
+    /// with tracks of its own to come back to (those are not remembered).
+    pick_second: bool,
     pick_ready: bool,
     /// A file was loaded: the window is to be sized for its picture once
     /// its size is known (`window_on_open`).
@@ -493,6 +496,7 @@ impl App {
             quality: None,
             refresh: None,
             pick_tracks: false,
+            pick_second: false,
             pick_ready: false,
             fit_on_open: false,
             fill: false,
@@ -692,6 +696,8 @@ impl App {
         self.pick_tracks = tracks.is_none()
             && self.settings.prefer_last_tracks
             && (self.settings.last_audio.is_some() || self.settings.last_sub.is_some());
+        self.pick_second =
+            self.settings.prefer_last_tracks && self.settings.last_second_sub.is_some();
         self.pick_ready = false;
         if let Some(player) = &mut self.player {
             player.load(&path, start, tracks);
@@ -1087,6 +1093,7 @@ impl eframe::App for App {
             self.settings.recent.clear();
             self.settings.last_audio = None;
             self.settings.last_sub = None;
+            self.settings.last_second_sub = None;
         }
         if changed.osd_font {
             let data = osd_font(&self.settings);

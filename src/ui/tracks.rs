@@ -185,7 +185,8 @@ fn column(ui: &mut Ui, all: &[Track], kind: Kind, room: f32, out: &mut Vec<Cmd>)
         .show(ui, |ui| {
             if !audio {
                 let off = tracks::selected(all, Kind::Sub).is_none();
-                if row(ui, off, tr!("Off", "Выключены"), &[], None).clicked() && !off {
+                if row(ui, off, tr!("Off", "Выключены"), &[], None, 0.0).clicked() && !off
+                {
                     out.push(Cmd::SelectSub(None));
                 }
             }
@@ -205,7 +206,11 @@ fn column(ui: &mut Ui, all: &[Track], kind: Kind, room: f32, out: &mut Vec<Cmd>)
                 } else {
                     format!("{name}\n{}", badges.join(" · "))
                 };
-                if row(ui, t.selected, &name, &badges, Some(&tip)).clicked() && !t.selected {
+                let reserve = if audio { 0.0 } else { SECOND + 4.0 };
+                let response = row(ui, t.selected, &name, &badges, Some(&tip), reserve);
+                if !audio && second_mark(ui, &response, t, badges.is_empty()) {
+                    out.push(Cmd::SelectSecondSub((!t.secondary).then_some(t.id)));
+                } else if response.clicked() && !t.selected {
                     out.push(if audio {
                         Cmd::SelectAudio(t.id)
                     } else {
@@ -261,11 +266,78 @@ fn title_as_tab(ui: &mut Ui, title: &str, width: f32) {
     popover::underline(painter, tab);
 }
 
+/// The width of a subtitle row's mark for the second subtitles.
+const SECOND: f32 = 22.0;
+
+/// A subtitle row's mark at its right, "2": filled while the track is the
+/// second subtitles (at the top), a ring to make it them while the row is
+/// pointed at; none on the subtitles at the bottom, which cannot be. Over
+/// the row (drawn after it, so it takes the click); whether it was clicked.
+fn second_mark(ui: &mut Ui, row: &Response, t: &Track, single: bool) -> bool {
+    if t.selected {
+        return false;
+    }
+    let y = if single {
+        row.rect.center().y
+    } else {
+        row.rect.top() + 13.0
+    };
+    let rect = Rect::from_center_size(
+        pos2(row.rect.right() - 6.0 - SECOND / 2.0, y),
+        vec2(SECOND, 18.0),
+    );
+    let response = ui
+        .interact(rect, ui.id().with(("second_subs", t.id)), Sense::CLICK)
+        .on_hover_text(if t.secondary {
+            tr!(
+                "The second subtitles, at the top: a click turns them off",
+                "Вторые субтитры, сверху: щелчок выключает"
+            )
+        } else {
+            tr!(
+                "Show as the second subtitles, at the top",
+                "Показывать вторыми субтитрами, сверху"
+            )
+        });
+    let painter = ui.painter();
+    let pointed = row.hovered() || response.hovered();
+    let text_color = if t.secondary {
+        painter.rect_filled(rect, 4.0, style::accent_hover());
+        style::TEXT_BRIGHT
+    } else if pointed {
+        let color = if response.hovered() {
+            style::TEXT_BRIGHT
+        } else {
+            style::text_weak()
+        };
+        painter.rect_stroke(rect, 4.0, Stroke::new(1.2, color), egui::StrokeKind::Inside);
+        color
+    } else {
+        return false;
+    };
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "2",
+        FontId::proportional(12.5),
+        text_color,
+    );
+    response.clicked()
+}
+
 /// A row: a radio mark, the name (the language first) and under it the
 /// badges (format, channels, marks), plain text on a light ground, so that
 /// they read as clearly as the name. A long name is cut; badges past the
-/// column are left out; `tip` holds the whole text.
-fn row(ui: &mut Ui, selected: bool, name: &str, badges: &[String], tip: Option<&str>) -> Response {
+/// column are left out; `tip` holds the whole text; `reserve` is kept free
+/// at the right (the second subtitles' mark).
+fn row(
+    ui: &mut Ui,
+    selected: bool,
+    name: &str,
+    badges: &[String],
+    tip: Option<&str>,
+    reserve: f32,
+) -> Response {
     let height = if badges.is_empty() { ROW } else { ROW_TWO };
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::CLICK);
     let painter = ui.painter_at(rect);
@@ -280,7 +352,7 @@ fn row(ui: &mut Ui, selected: bool, name: &str, badges: &[String], tip: Option<&
         style::text()
     };
     let left = rect.left() + 24.0;
-    let right = rect.right() - 6.0;
+    let right = rect.right() - 6.0 - reserve;
     let name_y = if badges.is_empty() {
         rect.center().y
     } else {
@@ -387,6 +459,10 @@ pub fn menus(ui: &mut Ui, all: &[Track], mute: bool, out: &mut Vec<Cmd>) {
                     ui.close();
                 }
             }
+            if kind == Kind::Sub && !list.is_empty() {
+                ui.separator();
+                second_menu(ui, all, out);
+            }
             ui.separator();
             if ui
                 .button(tr!("Load from a file…", "Загрузить из файла…"))
@@ -403,6 +479,48 @@ pub fn menus(ui: &mut Ui, all: &[Track], mute: bool, out: &mut Vec<Cmd>) {
     }
 }
 
+/// The submenu of the second subtitles, at the top: none, or one of those
+/// not shown at the bottom.
+fn second_menu(ui: &mut Ui, all: &[Track], out: &mut Vec<Cmd>) {
+    let shortcut = crate::keymap::shortcut(Cmd::CycleSecondSubs);
+    ui.menu_button(
+        tr!("Second subtitles", "Вторые субтитры"),
+        |ui| {
+            let off = tracks::secondary(all).is_none();
+            if ui.radio(off, tr!("Off", "Выключены")).clicked() {
+                out.push(Cmd::SelectSecondSub(None));
+                ui.close();
+            }
+            let choices = tracks::second_choices(all);
+            if choices.is_empty() {
+                ui.weak(tr!(
+                    "Only the subtitles at the bottom",
+                    "Есть только субтитры снизу"
+                ));
+            }
+            for t in choices {
+                let n = t.number(all);
+                let details = t.details_in(lang());
+                let mut text = format!("{n}. {}", t.name_in(lang(), n));
+                if !details.is_empty() {
+                    text = format!("{text}  ({details})");
+                }
+                if ui.radio(t.secondary, text).clicked() {
+                    out.push(Cmd::SelectSecondSub(Some(t.id)));
+                    ui.close();
+                }
+            }
+            if !shortcut.is_empty() {
+                ui.separator();
+                ui.weak(tr!(
+                    format!("Next: {shortcut}"),
+                    format!("Следующие: {shortcut}")
+                ));
+            }
+        },
+    );
+}
+
 /// The tracks button's tooltip: what plays now.
 pub fn summary(all: &[Track]) -> String {
     let l = lang();
@@ -412,12 +530,20 @@ pub fn summary(all: &[Track]) -> String {
     let sub = tracks::selected(all, Kind::Sub)
         .map(|t| t.name_in(l, t.number(all)))
         .unwrap_or_else(|| tr!("off", "выкл.").into());
+    let second = tracks::secondary(all).map(|t| t.name_in(l, t.number(all)));
     let title = crate::keymap::with_key(
         tr!("Audio and subtitles", "Звук и субтитры"),
         Cmd::ToggleTracks,
     );
-    tr!(
+    let text = tr!(
         format!("{title}\nAudio: {audio} · Subtitles: {sub}"),
         format!("{title}\nЗвук: {audio} · Субтитры: {sub}")
-    )
+    );
+    match second {
+        Some(second) => tr!(
+            format!("{text} · Second: {second}"),
+            format!("{text} · Вторые: {second}")
+        ),
+        None => text,
+    }
 }

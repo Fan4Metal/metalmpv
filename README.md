@@ -197,6 +197,8 @@ A function's settings show only while it is on. **Reset all** puts the rest back
 
 The button with a speech bubble left of the volume (`T`) opens a window with the audio tracks and the subtitles of the file. Each entry names the language first and the track's title after a dash ("Russian — Superbit"), with badges for the format, the channels and whether the track is external, forced or the file's default. A choice applies at once and the window stays open. **Load from a file…** under the subtitles adds subtitles from a file of their own (SRT, ASS, SSA, VobSub, PGS, WebVTT); a subtitle file dropped onto the playing video is added the same way, and subtitles named like the video next to it are loaded by themselves. **Load from a file…** under the sound likewise adds an audio track from a file of its own (MKA, AC3, E-AC3, DTS, TrueHD, AAC, MP3, FLAC and others), such as a dubbing, and plays it.
 
+Second subtitles are shown at the top of the picture together with the usual ones at the bottom, for instance a translation over the original. The circled **2** at the right of a subtitle row in the tracks window shows them or takes them away; they are also chosen in the **Second subtitles** submenu inside **Subtitles** of the picture's context menu and in turn with `Shift+S`. The subtitles shown at the bottom cannot be the second ones as well: choosing them there takes the second ones away. Their position follows the subtitles' one, mirrored from the top.
+
 <details>
 <summary>Sound from files of their own</summary>
 
@@ -365,7 +367,7 @@ The sound and the look of the subtitles are set on the [Video, sound and subtitl
 | Subtitles: languages | none | Up to three, for "In the languages below": the first of them the file has; none of them, only forced subtitles in the sound's language |
 | Subtitles: load from the folder | the same name | Subtitle files loaded with a video, from its folder and its `Subs`, `Subtitles` or `Sub` folder: the same name (`Film.srt`), names with the video's in them (`Film.rus.srt`, `Film.Forced.ass`), all in the folder, or none |
 | Remember the tracks | on | A file opened again plays the audio track and the subtitles (or no subtitles) chosen in it last time, whatever its length (sound and subtitles from a file of their own by that file, loaded again if needed); kept for files with more than one audio track or with subtitles |
-| Like tracks in new files | on | A file opened for the first time plays the audio track and the subtitles most like those last chosen by hand: the same title first, else the same language, never a track in another language, and among equals forced subtitles or a commentary as the last one was or was not; subtitles turned off by hand stay off, and no subtitles are chosen while **Subtitles: shown** is off. Meant for series: the voice-over chosen in one episode plays in the next. Nothing alike leaves the usual choice |
+| Like tracks in new files | on | A file opened for the first time plays the audio track and the subtitles most like those last chosen by hand: the same title first, else the same language, never a track in another language, and among equals forced subtitles or a commentary as the last one was or was not; subtitles turned off by hand stay off, and no subtitles are chosen while **Subtitles: shown** is off. Meant for series: the voice-over chosen in one episode plays in the next. Nothing alike leaves the usual choice. The second subtitles last chosen are picked alike in every file opened, also one played before, while subtitles are shown |
 
 </details>
 
@@ -435,6 +437,7 @@ The keys below are the defaults; they can be changed in the settings (**Keyboard
 | `U`, `F7` | The Video, sound and subtitles panel |
 | `A` | Next audio track |
 | `S`, `J` | Next subtitles; after the last, none |
+| `Shift+S` | Next second subtitles, at the top; after the last, none |
 | `V` | Subtitles off, and on again |
 | `Ctrl+=` / `Ctrl+-` | Sound later / earlier by 100 ms against the picture |
 | `Ctrl+0` | Sound back in sync |

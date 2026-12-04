@@ -47,7 +47,7 @@ impl App {
                     }
                     self.file_error = None;
                     self.failed_in_row = 0;
-                    self.pick_ready = self.pick_tracks;
+                    self.pick_ready = self.pick_tracks || self.pick_second;
                     self.fit_on_open = self.settings.window_on_open != WindowOnOpen::Keep;
                 }
                 Happened::Expanded { entries, playing } => {
@@ -142,15 +142,45 @@ impl App {
         if !self.pick_ready || player.state.tracks.is_empty() {
             return;
         }
+        let (own, second) = (self.pick_tracks, self.pick_second);
         self.pick_tracks = false;
+        self.pick_second = false;
         self.pick_ready = false;
+        let subs_off = self.settings.track_prefs.sub_mode == tracks::SubMode::Off;
+        if own {
+            self.pick_own_tracks(subs_off);
+        }
+        // After the subtitles at the bottom, which they cannot be; none
+        // either while the settings turn the subtitles off.
+        let Some(player) = &mut self.player else {
+            return;
+        };
+        if second
+            && !subs_off
+            && let Some(like) = &self.settings.last_second_sub
+        {
+            let choices: Vec<tracks::Track> = tracks::second_choices(&player.state.tracks)
+                .into_iter()
+                .cloned()
+                .collect();
+            if let Some(id) = tracks::most_like(&choices, Kind::Sub, like) {
+                log::debug!("second subtitles {id}, like the last chosen");
+                player.select_secondary(Some(id));
+            }
+        }
+    }
+
+    /// The audio and the subtitles of [`Self::pick_like_tracks`].
+    fn pick_own_tracks(&mut self, subs_off: bool) {
+        let Some(player) = &mut self.player else {
+            return;
+        };
         let all = &player.state.tracks;
         let audio = self
             .settings
             .last_audio
             .as_ref()
             .and_then(|like| tracks::most_like(all, Kind::Audio, like));
-        let subs_off = self.settings.track_prefs.sub_mode == tracks::SubMode::Off;
         let sub = match &self.settings.last_sub {
             // Subtitles turned off in the settings stay off: the subtitles
             // chosen by hand once do not bring them back in every file.

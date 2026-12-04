@@ -114,6 +114,10 @@ pub enum Cmd {
     ToggleSubs,
     SelectAudio(i64),
     SelectSub(Option<i64>),
+    /// The next second subtitles, at the top, or none (`Shift+S`); a
+    /// track as the second subtitles, or none.
+    CycleSecondSubs,
+    SelectSecondSub(Option<i64>),
     /// Subtitles from a file of their own.
     LoadSubtitles,
     /// Sound from a file of its own, as an audio track.

@@ -93,7 +93,12 @@ pub struct Track {
     pub original: bool,
     pub hearing_impaired: bool,
     pub visual_impaired: bool,
+    /// Played, or shown as the subtitles (at the bottom); not the second
+    /// subtitles.
     pub selected: bool,
+    /// Shown as the second subtitles, at the top (`secondary-sid`): mpv
+    /// lists them selected too, `main-selection` 1.
+    pub secondary: bool,
     /// The track's own tags, as the file names them; the language and
     /// FFmpeg's default handler names left out.
     pub tags: Vec<(String, String)>,
@@ -118,6 +123,8 @@ pub fn from_value(list: &Value) -> Vec<Track> {
                     .map(str::to_owned)
             };
             let flag = |key| t.get(key).is_some_and(Value::flag);
+            let second =
+                kind == Kind::Sub && t.get("main-selection").and_then(Value::int) == Some(1);
             Some(Track {
                 id: t.get("id")?.int()?,
                 src_id: t.get("src-id").and_then(Value::int),
@@ -164,7 +171,8 @@ pub fn from_value(list: &Value) -> Vec<Track> {
                 original: flag("original"),
                 hearing_impaired: flag("hearing-impaired"),
                 visual_impaired: flag("visual-impaired"),
-                selected: flag("selected"),
+                selected: flag("selected") && !second,
+                secondary: flag("selected") && second,
                 tags: t.get("metadata").map(track_tags).unwrap_or_default(),
             })
         })
@@ -312,6 +320,38 @@ pub fn of_kind(tracks: &[Track], kind: Kind) -> Vec<&Track> {
 /// The selected track of `kind`.
 pub fn selected(tracks: &[Track], kind: Kind) -> Option<&Track> {
     tracks.iter().find(|t| t.kind == kind && t.selected)
+}
+
+/// The second subtitles shown.
+pub fn secondary(tracks: &[Track]) -> Option<&Track> {
+    tracks.iter().find(|t| t.kind == Kind::Sub && t.secondary)
+}
+
+/// The subtitles that can be the second: all but those shown at the
+/// bottom (mpv would show one track in one place only).
+pub fn second_choices(tracks: &[Track]) -> Vec<&Track> {
+    tracks
+        .iter()
+        .filter(|t| t.kind == Kind::Sub && !t.selected)
+        .collect()
+}
+
+/// The second subtitles after those shown, through "off" (`None`) after
+/// the last, the subtitles at the bottom skipped. `None` overall when
+/// there are none to show.
+pub fn next_second(tracks: &[Track]) -> Option<Option<i64>> {
+    let ids: Vec<i64> = second_choices(tracks).iter().map(|t| t.id).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let current = secondary(tracks).map(|t| t.id);
+    Some(
+        match current.and_then(|c| ids.iter().position(|id| *id == c)) {
+            None => Some(ids[0]),
+            Some(i) if i + 1 == ids.len() => None,
+            Some(i) => Some(ids[i + 1]),
+        },
+    )
 }
 
 /// The track after the selected one of `kind`, round: audio goes from the
@@ -906,6 +946,42 @@ mod tests {
         ];
         entries.extend(extra.into_iter().map(|(k, v)| (k.to_owned(), v)));
         Value::Map(entries)
+    }
+
+    /// mpv lists the second subtitles selected too, `main-selection` 1:
+    /// they are not the subtitles shown at the bottom.
+    #[test]
+    fn second_subtitles() {
+        let sub = |id: i64, main: Option<i64>| {
+            let mut extra = vec![("selected", Value::Flag(main.is_some()))];
+            if let Some(m) = main {
+                extra.push(("main-selection", Value::Int(m)));
+            }
+            track(id, "sub", extra)
+        };
+        let all = from_value(&Value::List(vec![
+            sub(1, Some(0)),
+            sub(2, Some(1)),
+            sub(3, None),
+        ]));
+        assert_eq!(selected(&all, Kind::Sub).map(|t| t.id), Some(1));
+        assert_eq!(secondary(&all).map(|t| t.id), Some(2));
+        assert!(!all[1].selected && !all[0].secondary);
+        let ids = |v: Vec<&Track>| v.iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(second_choices(&all)), [2, 3]);
+        // Through the others, then off, then the first again.
+        assert_eq!(next_second(&all), Some(Some(3)));
+        let off = from_value(&Value::List(vec![
+            sub(1, Some(0)),
+            sub(2, None),
+            sub(3, Some(1)),
+        ]));
+        assert_eq!(next_second(&off), Some(None));
+        let none = from_value(&Value::List(vec![sub(1, Some(0)), sub(2, None)]));
+        assert_eq!(next_second(&none), Some(Some(2)));
+        // Only the subtitles at the bottom: nothing to show second.
+        let one = from_value(&Value::List(vec![sub(1, Some(0))]));
+        assert_eq!(next_second(&one), None);
     }
 
     fn sample() -> Vec<Track> {
