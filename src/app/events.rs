@@ -104,7 +104,13 @@ impl App {
                     // A broken file in a list is skipped, round to the first
                     // with the list repeated, until each has failed once.
                     self.failed_in_row += 1;
-                    if self.failed_in_row < self.playlist.len()
+                    if self.after.0 != crate::after::Action::Nothing {
+                        // An end's action chosen: a broken entry ends as one
+                        // played. Skipped as below, the last one round to the
+                        // first of a repeated list, or to nothing, and the
+                        // action never came.
+                        self.playback_ended(ctx);
+                    } else if self.failed_in_row < self.playlist.len()
                         && let Some(i) = self.playlist.next_in(self.settings.repeat)
                     {
                         self.play(i);
