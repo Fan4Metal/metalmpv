@@ -264,8 +264,6 @@ pub struct App {
     /// the session).
     after: (crate::after::Action, crate::after::When),
     sleep_timer: Option<crate::after::Timer>,
-    /// The volume before the sleep timer's fade.
-    fade_from: Option<f64>,
     /// The end's action about to be done, which can be cancelled.
     countdown: Option<crate::after::Countdown>,
     /// The computer shuts down once the player has closed (`on_exit`).
@@ -530,7 +528,6 @@ impl App {
             save_now: None,
             after: Default::default(),
             sleep_timer: None,
-            fade_from: None,
             countdown: None,
             shut_down_on_exit: false,
             menu_press: false,
@@ -1342,10 +1339,8 @@ impl eframe::App for App {
             Adjust::default()
         };
         if let Some(player) = &self.player {
+            self.settings.volume = player.state.volume;
             self.settings.mute = player.state.mute;
-        }
-        if let Some(volume) = self.volume_to_keep() {
-            self.settings.volume = volume;
         }
         // The restored rectangle of a maximized window (eframe saves the
         // maximized size); not in fullscreen, where it is the screen.

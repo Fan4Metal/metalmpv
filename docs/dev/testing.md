@@ -22,7 +22,7 @@ METALMPV_HWDEC=nvdec             # force mpv's hwdec option (measurements)
 METALMPV_MPV="name=value;…"      # extra mpv options (measurements, diagnostics)
 METALMPV_RENDERER=gpu-next       # mpv's gpu-next renderer instead of gpu (libmpv of client API 2.7 and later)
 METALMPV_ICC=<file.icm>          # this ICC profile instead of the monitor's (a screen without one of its own; with the setting on)
-METALMPV_MINUTE=2                # the sleep timer's minute in seconds (15 min in 30 s; its fade is 30 s whatever)
+METALMPV_MINUTE=2                # the sleep timer's minute in seconds (15 min in 30 s)
 ```
 
 ## Sample files

@@ -80,9 +80,6 @@ impl When {
 /// The sleep timer's lengths, in minutes.
 pub const TIMER_STEPS: [u32; 6] = [15, 30, 45, 60, 90, 120];
 
-/// The sound fades out over the timer's last seconds.
-pub const FADE: Duration = Duration::from_secs(30);
-
 /// The step after `minutes` (none: the first), none after the last:
 /// a key goes round them.
 pub fn next_step(minutes: Option<u32>) -> Option<u32> {
@@ -122,11 +119,6 @@ impl Timer {
 
     pub fn left(&self, now: Instant) -> Duration {
         self.ends.saturating_duration_since(now)
-    }
-
-    /// The share of the volume left (1 before the fade, 0 at the end).
-    pub fn fade(&self, now: Instant) -> f64 {
-        (self.left(now).as_secs_f64() / FADE.as_secs_f64()).clamp(0.0, 1.0)
     }
 }
 
@@ -215,17 +207,16 @@ mod tests {
     }
 
     #[test]
-    fn the_timer_fades_at_its_end() {
+    fn the_timer_counts_its_minutes() {
         let t0 = Instant::now();
         let timer = Timer::new(15, Duration::from_secs(60), t0);
         assert_eq!(timer.left(t0), Duration::from_secs(900));
-        assert_eq!(timer.fade(t0), 1.0);
         let at = |s: u64| t0 + Duration::from_secs(s);
-        assert_eq!(timer.fade(at(870)), 1.0);
-        assert!((timer.fade(at(885)) - 0.5).abs() < 1e-9);
-        assert_eq!(timer.fade(at(900)), 0.0);
-        assert_eq!(timer.fade(at(1000)), 0.0);
+        assert_eq!(timer.left(at(885)), Duration::from_secs(15));
         assert_eq!(timer.left(at(1000)), Duration::ZERO);
+        // A shorter minute for trying it.
+        let quick = Timer::new(15, Duration::from_secs(2), t0);
+        assert_eq!(quick.left(t0), Duration::from_secs(30));
     }
 
     #[test]

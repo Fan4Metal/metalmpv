@@ -1718,19 +1718,12 @@ impl Player {
 
     /// Volume, 0 to `volume_max`; unmutes.
     pub fn set_volume(&mut self, volume: f64) {
-        self.set_volume_keep_mute(volume);
-        if self.state.mute {
-            self.set_mute(false);
-        }
-    }
-
-    /// Volume, 0 to `volume_max`, the mute left as it is: the sleep timer's
-    /// fade, which is not the user's choice (it brought the sound of a
-    /// muted player back for its last seconds).
-    pub fn set_volume_keep_mute(&mut self, volume: f64) {
         let volume = volume.clamp(0.0, self.state.volume_max);
         self.mpv.set("volume", &Value::Double(volume));
         self.state.volume = volume;
+        if self.state.mute {
+            self.set_mute(false);
+        }
     }
 
     pub fn set_mute(&mut self, mute: bool) {

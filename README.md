@@ -239,7 +239,7 @@ A DVD opened from its start shows what the disc plays first (warnings, logos) an
 
 The **After playback** submenu of the picture's context menu chooses what is done when playback ends: nothing (the default), stop playing (the next file does not start), close the player, put the computer to sleep, or shut it down; and when: after this file, or after the playlist (its last entry; the repeat of the list or of the file is set aside meanwhile). The choice is done once and is not kept between runs. Before the player closes or the computer sleeps or shuts down, a window counts down (10 s to close, 30 s to sleep or shut down) with **Cancel** (also `Esc`) and a button that does it at once; a minimised window is restored for it. The player saves its settings and positions first; programs with unsaved work may still hold a shutdown up.
 
-The **Sleep timer** submenu pauses playback after 15, 30, 45, 60, 90 or 120 minutes; the sound fades out over the last 30 seconds, and after the pause the volume is as it was. When **After playback** names closing, sleep or shutdown, it follows that pause instead of waiting for the end. The submenu's title shows the minutes left; a key of one's own goes through the lengths and off.
+The **Sleep timer** submenu pauses playback after 15, 30, 45, 60, 90 or 120 minutes. When **After playback** names closing, sleep or shutdown, it follows that pause instead of waiting for the end. The submenu's title shows the minutes left; a key of one's own goes through the lengths and off.
 
 ### Bookmarks
 

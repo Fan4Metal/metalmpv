@@ -521,8 +521,8 @@ pub(super) fn sleep_timer_menu(
             )
         } else {
             tr!(
-                "At its end: a pause (the sound fades)".to_owned(),
-                "В конце: пауза (звук затихает)".to_owned()
+                "At its end: a pause".to_owned(),
+                "В конце: пауза".to_owned()
             )
         });
         key_line(ui, Cmd::CycleSleepTimer);

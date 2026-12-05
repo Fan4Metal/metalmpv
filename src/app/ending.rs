@@ -1,11 +1,11 @@
 //! The end of playback (`after.rs`): what the end of a file leads to, the
-//! sleep timer with its fade, the countdown before closing, sleep or
+//! sleep timer, the countdown before closing, sleep or
 //! shutdown, and the action itself.
 
 use super::*;
 use crate::after::{self, Action, Countdown, Timer, When};
 
-/// How often the timer's fade and the countdown are looked at.
+/// How often the countdown is looked at.
 const TICK: Duration = Duration::from_millis(250);
 
 impl App {
@@ -53,7 +53,6 @@ impl App {
 
     /// Start the sleep timer for `minutes`, or stop it.
     pub(super) fn set_sleep_timer(&mut self, minutes: Option<u32>) {
-        self.end_fade();
         self.sleep_timer = minutes.map(|m| Timer::new(m, after::minute(), Instant::now()));
         let action = self.after.0;
         let text = match minutes {
@@ -81,8 +80,8 @@ impl App {
         self.set_sleep_timer(after::next_step(self.sleep_timer.map(|t| t.minutes)));
     }
 
-    /// The sleep timer (the fade over its last seconds, the pause at its
-    /// end) and the countdown; every frame, also while minimised.
+    /// The sleep timer (the pause at its end) and the countdown; every
+    /// frame, also while minimised.
     pub(super) fn follow_after(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let now = Instant::now();
         if let Some(timer) = self.sleep_timer {
@@ -93,7 +92,6 @@ impl App {
                 if let Some(player) = &mut self.player {
                     player.set_pause(true);
                 }
-                self.end_fade();
                 let action = self.after.0;
                 if action.counts_down() {
                     self.end_action(ctx, action);
@@ -103,10 +101,7 @@ impl App {
                     ));
                 }
             } else {
-                if left < after::FADE {
-                    self.fade(timer.fade(now));
-                }
-                ctx.request_repaint_after(left.saturating_sub(after::FADE).max(TICK));
+                ctx.request_repaint_after(left);
             }
         }
         if let Some(c) = self.countdown {
@@ -119,38 +114,6 @@ impl App {
         }
     }
 
-    /// The sound at `share` of the volume the fade started from, while it
-    /// plays.
-    fn fade(&mut self, share: f64) {
-        let Some(player) = &mut self.player else {
-            return;
-        };
-        let s = &player.state;
-        if s.idle || s.paused || s.eof {
-            return;
-        }
-        let from = *self.fade_from.get_or_insert(s.volume);
-        let volume = (from * share * 10.0).round() / 10.0;
-        if (s.volume - volume).abs() >= 0.5 {
-            player.set_volume_keep_mute(volume);
-        }
-    }
-
-    /// The volume as before the fade, muted or not as it is.
-    fn end_fade(&mut self) {
-        if let Some(volume) = self.fade_from.take()
-            && let Some(player) = &mut self.player
-        {
-            player.set_volume_keep_mute(volume);
-        }
-    }
-
-    /// The volume to keep: the fade's is not the user's.
-    pub(super) fn volume_to_keep(&self) -> Option<f64> {
-        self.fade_from
-            .or_else(|| self.player.as_ref().map(|p| p.state.volume))
-    }
-
     /// The end came: `action` now, or its countdown. Done once: nothing is
     /// chosen after it, and the timer stops.
     fn end_action(&mut self, ctx: &egui::Context, action: Action) {
@@ -161,7 +124,6 @@ impl App {
             player.set_loop_file(wanted);
         }
         self.sleep_timer = None;
-        self.end_fade();
         match Countdown::new(action, Instant::now()) {
             Some(c) => {
                 self.countdown = Some(c);
