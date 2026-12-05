@@ -132,16 +132,16 @@ impl App {
         let from = *self.fade_from.get_or_insert(s.volume);
         let volume = (from * share * 10.0).round() / 10.0;
         if (s.volume - volume).abs() >= 0.5 {
-            player.set_volume(volume);
+            player.set_volume_keep_mute(volume);
         }
     }
 
-    /// The volume as before the fade.
+    /// The volume as before the fade, muted or not as it is.
     fn end_fade(&mut self) {
         if let Some(volume) = self.fade_from.take()
             && let Some(player) = &mut self.player
         {
-            player.set_volume(volume);
+            player.set_volume_keep_mute(volume);
         }
     }
 
