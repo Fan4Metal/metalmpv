@@ -169,6 +169,11 @@ impl App {
         }
     }
 
+    /// Size the window so that its video area shows `picture` pixels,
+    /// keeping its centre and staying on the monitor's work area (a
+    /// picture too big for it is scaled down); a maximized window is
+    /// restored first. In fullscreen, fullscreen ends and the window is
+    /// sized in the next frame (`pending_picture`).
     pub(super) fn size_window(
         &mut self,
         ctx: &egui::Context,
@@ -410,6 +415,7 @@ impl App {
     }
 }
 
+/// The video's display size in pixels, `None` without a picture.
 pub(super) fn video_size(state: &State) -> Option<[f64; 2]> {
     match (state.width, state.height) {
         (Some(w), Some(h)) => Some([w as f64, h as f64]),

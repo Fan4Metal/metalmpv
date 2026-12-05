@@ -689,11 +689,6 @@ impl App {
         }
     }
 
-    /// Size the window so that its video area shows `picture` pixels,
-    /// keeping its centre and staying on the monitor's work area (a
-    /// picture too big for it is scaled down); a maximized window is
-    /// restored first. In fullscreen, fullscreen ends and the window is
-    /// sized in the next frame (`pending_picture`).
     /// While files are dragged over the window: whether they are all sound
     /// files that could be audio tracks of the video playing.
     pub(super) fn can_audio_drop(&self, files: &[egui::HoveredFile], state: &State) -> bool {
@@ -770,7 +765,6 @@ impl App {
     }
 }
 
-/// The video's display size in pixels, `None` without a picture.
 /// The OSD's line for a frames' folder that is not there and cannot be
 /// made (a drive taken out).
 pub(super) fn folder_missing(dir: &Path) -> String {
