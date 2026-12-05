@@ -124,6 +124,9 @@ pub struct App {
     /// it went.
     frame_copy: Option<std::sync::mpsc::Receiver<bool>>,
     playlist: Playlist,
+    /// The threads looking into the images of the folders added: which
+    /// are a disc's.
+    disc_checks: Vec<files::DiscCheck>,
     about: AboutDialog,
     settings_dialog: SettingsDialog,
     info: InfoWindow,
@@ -466,6 +469,7 @@ impl App {
             failed_in_row: 0,
             frames_saving: std::collections::VecDeque::new(),
             frame_copy: None,
+            disc_checks: Vec::new(),
             playlist: Playlist::default(),
             about: AboutDialog::default(),
             info: InfoWindow::default(),
@@ -618,13 +622,14 @@ impl App {
             && (!audio_only || playlist::is_audio(&target))
             && playlist::disc_of(&target).is_none()
             && target.is_file();
-        let list = if fill {
+        let (list, images) = if fill {
             playlist::folder_of(&target, audio_only)
         } else {
-            paths
+            (paths, Vec::new())
         };
         self.failed_in_row = 0;
         self.playlist.replace(list);
+        self.playlist.look_into(images);
         self.playlist.describe(channels);
         let index = self
             .playlist
@@ -841,6 +846,7 @@ impl eframe::App for App {
         self.follow_quality();
         self.follow_video_map();
         self.follow_frame_copy();
+        self.follow_disc_images(ctx);
         // eframe calls no `ui` for a minimised window: the thumbnail
         // buttons' commands run here, else they waited for the window.
         if minimized {

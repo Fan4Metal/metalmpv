@@ -138,6 +138,66 @@ impl App {
         }));
     }
 
+    /// Look into the images of the folders added on a thread (an image
+    /// that is no disc's is read up to 4 MB, seconds on a slow disk for a
+    /// few), and put those of a disc in the list once found, if it is still
+    /// the same list. A folder of discs alone gave an empty list: the first
+    /// found plays then, unless something else does by now.
+    pub(super) fn follow_disc_images(&mut self, ctx: &egui::Context) {
+        let images = self.playlist.take_unchecked();
+        if !images.is_empty() {
+            let epoch = self.playlist.epoch();
+            let play = self.playlist.is_empty();
+            let (send, found) = std::sync::mpsc::channel();
+            let wake = ctx.clone();
+            let count = images.len();
+            let started = crate::worker::spawn("disc images", move || {
+                let at = Instant::now();
+                let discs =
+                    crate::worker::guarded(|| playlist::discs_among(images)).unwrap_or_default();
+                log::debug!(
+                    "{} of {count} images are discs, looked into in {:.0} ms",
+                    discs.len(),
+                    at.elapsed().as_secs_f64() * 1000.0
+                );
+                let _ = send.send(discs);
+                wake.request_repaint();
+            });
+            match started {
+                Ok(_) => self.disc_checks.push(DiscCheck { epoch, play, found }),
+                Err(e) => log::warn!("cannot look into the disc images: {e}"),
+            }
+        }
+        let mut arrived = Vec::new();
+        self.disc_checks
+            .retain(|check| match check.found.try_recv() {
+                Ok(discs) => {
+                    arrived.push((check.epoch, check.play, discs));
+                    false
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => true,
+                // A panic on the thread (logged).
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+            });
+        for (epoch, play, discs) in arrived {
+            if epoch != self.playlist.epoch() {
+                continue;
+            }
+            let first = self.playlist.insert_discs(discs);
+            let busy = self
+                .player
+                .as_ref()
+                .is_some_and(|p| !p.state.idle || p.loading());
+            if let Some(first) = first
+                && play
+                && !busy
+                && self.playlist.current().is_none()
+            {
+                self.play(first);
+            }
+        }
+    }
+
     /// The start of a saved frame's or map's name: a channel's name (a
     /// stream's file is all "index"), else the file's (a disc's folder's);
     /// without the characters a file name cannot hold.
@@ -767,6 +827,17 @@ impl App {
 
 /// The OSD's line for a frames' folder that is not there and cannot be
 /// made (a drive taken out).
+/// A thread looking into the images of a list's folders
+/// ([`App::follow_disc_images`]).
+pub(super) struct DiscCheck {
+    /// The list they were of ([`Playlist::epoch`]).
+    epoch: u64,
+    /// The list was empty: the first disc found plays.
+    play: bool,
+    /// The images that are a disc's, in their order.
+    found: std::sync::mpsc::Receiver<Vec<PathBuf>>,
+}
+
 pub(super) fn folder_missing(dir: &Path) -> String {
     tr!(
         format!("[ The folder {} is not available ]", dir.display()),

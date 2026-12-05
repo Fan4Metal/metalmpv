@@ -427,6 +427,12 @@ pub struct Playlist {
     /// Counts the changes of the entries, their order and what the lists
     /// said, for views made of them (the panel's rows).
     revision: u64,
+    /// The images of the folders added, not looked into yet: the app takes
+    /// them ([`Self::take_unchecked`]) to read on a thread.
+    unchecked: Vec<PathBuf>,
+    /// Counts the lists: replaced or cleared, it is another, and what was
+    /// found in the images of the last one is not added to it.
+    epoch: u64,
 }
 
 impl Playlist {
@@ -581,6 +587,8 @@ impl Playlist {
         self.anchor = None;
         self.gone = None;
         self.after_gone = None;
+        self.unchecked.clear();
+        self.epoch = self.epoch.wrapping_add(1);
         self.add(paths);
         if !self.items.is_empty() {
             self.current = Some(0);
@@ -600,15 +608,71 @@ impl Playlist {
             .map(|(i, p)| (p.clone(), i))
             .collect();
         let mut first = None;
-        for path in expand(paths) {
+        let (paths, images) = expand(paths);
+        for path in paths {
             let at = *listed.entry(path.clone()).or_insert_with(|| {
                 self.items.push(path);
                 self.items.len() - 1
             });
             first.get_or_insert(at);
         }
+        self.unchecked.extend(images);
         self.changed();
         first
+    }
+
+    /// Images to be looked into: those of a disc join the list
+    /// ([`Self::insert_discs`]).
+    pub fn look_into(&mut self, images: Vec<PathBuf>) {
+        self.unchecked.extend(images);
+    }
+
+    /// The images not looked into yet, taken to be.
+    pub fn take_unchecked(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.unchecked)
+    }
+
+    /// Which list this is: another after a replacement or clearing.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Put `discs` (images found to be a disc's) in the list among the
+    /// entries of their folder, where the name's order puts them: after
+    /// the last that comes before, else before the first; at the end when
+    /// none of their folder is listed. Those already listed are left out.
+    /// The index of the first put in.
+    pub fn insert_discs(&mut self, discs: Vec<PathBuf>) -> Option<usize> {
+        let mut first: Option<PathBuf> = None;
+        for disc in discs {
+            if self.items.contains(&disc) {
+                continue;
+            }
+            let dir = disc.parent();
+            let name = name_of(&disc);
+            let mut same = (0..self.items.len()).filter(|&i| self.items[i].parent() == dir);
+            let at = same
+                .clone()
+                .rfind(|&i| natural_cmp(&name_of(&self.items[i]), &name) == Ordering::Less)
+                .map(|i| i + 1)
+                .or_else(|| same.next())
+                .unwrap_or(self.items.len());
+            self.items.insert(at, disc.clone());
+            if let Some(current) = self.current.as_mut()
+                && *current >= at
+            {
+                *current += 1;
+            }
+            if let Some(after) = self.after_gone.as_mut()
+                && *after > at
+            {
+                *after += 1;
+            }
+            first.get_or_insert(disc);
+        }
+        let first = first?;
+        self.changed();
+        self.items.iter().position(|p| *p == first)
     }
 
     /// Put `entries` (a list mpv opened, with the titles it gave them) in
@@ -739,9 +803,10 @@ impl Playlist {
     }
 
     pub fn clear(&mut self) {
-        let revision = self.revision;
+        let (revision, epoch) = (self.revision, self.epoch);
         *self = Self::default();
         self.revision = revision;
+        self.epoch = epoch.wrapping_add(1);
         self.changed();
     }
 
@@ -824,29 +889,31 @@ impl Playlist {
 
 /// The media files of the folder `file` is in, sorted, `file` among them
 /// (whatever its extension); with `audio_only`, only the sound files (an
-/// album's tracks, not the clip beside them).
-pub fn folder_of(file: &Path, audio_only: bool) -> Vec<PathBuf> {
+/// album's tracks, not the clip beside them). And the folder's images
+/// other than `file`, to be looked into ([`discs_among`]): those of a disc
+/// join the list when found to be.
+pub fn folder_of(file: &Path, audio_only: bool) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let Some(dir) = file.parent() else {
-        return vec![file.to_path_buf()];
+        return (vec![file.to_path_buf()], Vec::new());
     };
-    let mut out = media_in(dir);
+    let (mut out, mut images) = media_in(dir);
     if audio_only {
         out.retain(|p| is_audio(p));
+        images.clear();
     }
     // Names in another case are the same file on Windows: the entry takes
     // the spelling the file was opened with (it is looked for by it).
     let wanted = file.to_string_lossy().to_lowercase();
-    match out
-        .iter_mut()
-        .find(|p| p.to_string_lossy().to_lowercase() == wanted)
-    {
+    let same = |p: &PathBuf| p.to_string_lossy().to_lowercase() == wanted;
+    images.retain(|p| !same(p));
+    match out.iter_mut().find(|p| same(p)) {
         Some(entry) => *entry = file.to_path_buf(),
         None => {
             out.push(file.to_path_buf());
             out.sort_by(|a, b| natural_cmp(&name_of(a), &name_of(b)));
         }
     }
-    out
+    (out, images)
 }
 
 /// The files a DVD's and a Blu-ray's folder are played by, in the folder
@@ -899,12 +966,22 @@ const DISC_MARKS: [(&[u8], Disc); 3] = [
 /// How much of an image is read at a time by [`disc_in_image`].
 const IMAGE_CHUNK: usize = 64 * 1024;
 
+/// The images among `images` that are a DVD's or a Blu-ray's, in their
+/// order: a folder's images, read on a thread of their own (an image of
+/// something else is read up to [`IMAGE_PROBE`], a slow disk or a share
+/// takes seconds for a few).
+pub fn discs_among(images: Vec<PathBuf>) -> Vec<PathBuf> {
+    images
+        .into_iter()
+        .filter(|p| disc_image(p).is_some())
+        .collect()
+}
+
 /// The disc whose folder's name is in the first `limit` bytes of `image`,
 /// read a piece at a time up to the first name found: a DVD's comes in its
 /// first 600 KB at most (ISO 9660's root, some 40 KB in), so a disc is not
-/// read to the limit, only an image of something else is (on the UI
-/// thread, for each image of a folder filled in: 4 MB each before). In one
-/// piece a Blu-ray's name wins over a DVD's.
+/// read to the limit, only an image of something else is. In one piece a
+/// Blu-ray's name wins over a DVD's.
 fn disc_in_image(mut image: impl std::io::Read, limit: u64) -> Option<Disc> {
     let overlap = DISC_MARKS.iter().map(|(m, _)| m.len()).max().unwrap_or(1) - 1;
     let mut buf = vec![0u8; overlap + IMAGE_CHUNK];
@@ -1032,9 +1109,11 @@ pub fn folder_of_entry(path: &Path) -> Option<&Path> {
 }
 
 /// Folders replaced by their media files (sorted), or by the file a
-/// DVD's or Blu-ray's folder plays by; files kept as they are.
-fn expand(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+/// DVD's or Blu-ray's folder plays by; files kept as they are. And the
+/// folders' images, to be looked into ([`discs_among`]).
+fn expand(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut out = Vec::new();
+    let mut images = Vec::new();
     for path in paths {
         // An address asks nothing of the disk (an IPTV list has thousands),
         // nor does a media file (a list's entries on a share switched off
@@ -1042,30 +1121,36 @@ fn expand(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         if !is_url(&path) && !is_media(&path) && path.is_dir() {
             match disc_in(&path) {
                 Some(disc) => out.push(disc),
-                None => out.extend(media_in(&path)),
+                None => {
+                    let (files, found) = media_in(&path);
+                    out.extend(files);
+                    images.extend(found);
+                }
             }
         } else {
             out.push(path);
         }
     }
-    out
+    (out, images)
 }
 
-/// The media files directly in `dir`, DVD and Blu-ray images among them,
-/// in natural order.
-fn media_in(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+/// The media files directly in `dir`, in natural order, and its images
+/// (`.iso`, `.img`), which may be a DVD's or a Blu-ray's: what they are
+/// is not read here, on the UI thread.
+fn media_in(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut files, mut images): (Vec<PathBuf>, Vec<PathBuf>) = std::fs::read_dir(dir)
         .map(|entries| {
             entries
                 .filter_map(Result::ok)
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
                 .map(|e| e.path())
-                .filter(|p| is_media(p) || disc_image(p).is_some())
-                .collect()
+                .filter(|p| is_media(p) || has_extension(p, &IMAGE_EXTENSIONS))
+                .partition(|p| is_media(p))
         })
         .unwrap_or_default();
     files.sort_by(|a, b| natural_cmp(&name_of(a), &name_of(b)));
-    files
+    images.sort_by(|a, b| natural_cmp(&name_of(a), &name_of(b)));
+    (files, images)
 }
 
 fn name_of(path: &Path) -> String {
@@ -1188,7 +1273,7 @@ mod tests {
         // Played as one entry, not its VOBs.
         assert_eq!(
             expand(vec![dvd.clone(), bd.join("BDMV")]),
-            vec![ifo.clone(), bdmv.clone()]
+            (vec![ifo.clone(), bdmv.clone()], Vec::new())
         );
         assert_eq!(disc_of(&ifo), Some((Disc::Dvd, dvd.as_path())));
         assert_eq!(file_title(&ifo), "Film");
@@ -1220,23 +1305,54 @@ mod tests {
         assert_eq!(disc_image(&dvd_img), Some(Disc::Dvd));
         assert_eq!(disc_image(&setup_img), None);
         assert_eq!(disc_image(&film), None);
+        // The images are not read with the folder, only listed to be
+        // looked into: those of a disc join the list by their names.
+        let all_images = vec![
+            dvd_iso.clone(),
+            dvd_img.clone(),
+            bd_iso.clone(),
+            setup_img.clone(),
+            setup.clone(),
+        ];
         assert_eq!(
             expand(vec![images.clone()]),
-            vec![
+            (vec![film.clone()], all_images.clone())
+        );
+        assert_eq!(
+            discs_among(all_images.clone()),
+            [dvd_iso.clone(), dvd_img.clone(), bd_iso.clone()]
+        );
+        let mut others = all_images.clone();
+        others.remove(0);
+        assert_eq!(
+            folder_of(&dvd_iso, false),
+            (vec![dvd_iso.clone(), film.clone()], others.clone())
+        );
+        // Opened by another case: not looked into again.
+        let upper = images.join("DISK 3.ISO");
+        assert_eq!(folder_of(&upper, false).1, others);
+        let mut list = Playlist::default();
+        list.replace(vec![images.clone()]);
+        assert_eq!(list.items(), std::slice::from_ref(&film));
+        let epoch = list.epoch();
+        let found = discs_among(list.take_unchecked());
+        assert!(list.take_unchecked().is_empty());
+        assert_eq!(list.insert_discs(found), Some(0));
+        assert_eq!(
+            list.items(),
+            [
                 dvd_iso.clone(),
                 dvd_img.clone(),
                 bd_iso.clone(),
                 film.clone()
             ]
         );
-        assert_eq!(
-            folder_of(&dvd_iso, false),
-            vec![
-                dvd_iso.clone(),
-                dvd_img.clone(),
-                bd_iso.clone(),
-                film.clone()
-            ]
+        assert_eq!(list.epoch(), epoch);
+        list.clear();
+        assert_ne!(
+            list.epoch(),
+            epoch,
+            "the images of the list cleared are not added"
         );
         // mpv takes an .iso for the disc, a .img by the disc's protocol.
         let as_is = |p: &Path| (p.to_string_lossy().into_owned(), None);
@@ -1656,29 +1772,73 @@ mod tests {
                 .collect()
         };
         assert_eq!(
-            names(folder_of(&dir.join("ep10.mkv"), false)),
+            names(folder_of(&dir.join("ep10.mkv"), false).0),
             ["ep2.MP4", "ep10.mkv", "song.flac"]
         );
         assert_eq!(
-            names(folder_of(&dir.join("notes.txt"), false)),
+            names(folder_of(&dir.join("notes.txt"), false).0),
             ["ep2.MP4", "ep10.mkv", "notes.txt", "song.flac"]
         );
         // Opened by a name in another case: listed once, by that name.
         assert_eq!(
-            names(folder_of(&dir.join("EP10.MKV"), false)),
+            names(folder_of(&dir.join("EP10.MKV"), false).0),
             ["ep2.MP4", "EP10.MKV", "song.flac"]
         );
-        // An album: its sound files only.
+        // An album: its sound files only, no images.
         std::fs::write(dir.join("Track 1.MP3"), b"").unwrap();
+        std::fs::write(dir.join("disc.iso"), b"").unwrap();
         assert_eq!(
-            names(folder_of(&dir.join("song.flac"), true)),
-            ["song.flac", "Track 1.MP3"]
+            folder_of(&dir.join("song.flac"), true),
+            (
+                vec![dir.join("song.flac"), dir.join("Track 1.MP3")],
+                Vec::new()
+            )
         );
+        assert_eq!(
+            folder_of(&dir.join("ep2.MP4"), false).1,
+            [dir.join("disc.iso")]
+        );
+        std::fs::remove_file(dir.join("disc.iso")).unwrap();
         std::fs::remove_file(dir.join("Track 1.MP3")).unwrap();
         assert!(is_audio(Path::new("a.MKA")) && !is_audio(Path::new("a.mkv")));
         let mut p = Playlist::default();
         p.replace(vec![dir.clone()]);
         assert_eq!(p.len(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn discs_join_their_folder() {
+        let mut p = list(&[
+            r"D:\A\Film 2.mkv",
+            r"D:\A\Film 10.mkv",
+            r"D:\B\x.mkv",
+            r"D:\A\Film 20.mkv",
+        ]);
+        p.set_current(3);
+        let first = p.insert_discs(vec![
+            PathBuf::from(r"D:\A\Film 1.iso"),
+            PathBuf::from(r"D:\A\Film 11.iso"),
+            PathBuf::from(r"D:\A\Film 30.iso"),
+            PathBuf::from(r"D:\C\Disc.iso"),
+            PathBuf::from(r"D:\B\x.mkv"),
+        ]);
+        let names: Vec<String> = p.items().iter().map(|i| i.display().to_string()).collect();
+        assert_eq!(
+            names,
+            [
+                r"D:\A\Film 1.iso",
+                r"D:\A\Film 2.mkv",
+                r"D:\A\Film 10.mkv",
+                r"D:\A\Film 11.iso",
+                r"D:\B\x.mkv",
+                r"D:\A\Film 20.mkv",
+                r"D:\A\Film 30.iso",
+                r"D:\C\Disc.iso",
+            ]
+        );
+        assert_eq!(first, Some(0));
+        assert_eq!(p.current_path(), Some(Path::new(r"D:\A\Film 20.mkv")));
+        assert_eq!(p.insert_discs(vec![PathBuf::from(r"D:\C\Disc.iso")]), None);
     }
 }
