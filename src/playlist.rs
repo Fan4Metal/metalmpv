@@ -884,27 +884,54 @@ pub fn disc_image(path: &Path) -> Option<Disc> {
     if !has_extension(path, &IMAGE_EXTENSIONS) || is_url(path) {
         return None;
     }
-    let mut start = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|f| {
-            std::io::Read::read_to_end(&mut std::io::Read::take(f, IMAGE_PROBE), &mut start)
-        })
-        .ok()?;
-    disc_in_image(&start)
+    let file = std::fs::File::open(path).ok()?;
+    disc_in_image(file, IMAGE_PROBE)
 }
 
-/// The disc whose folder's name is in `start`, the start of an image: UDF's
-/// file identifiers (a length's byte, then 8- or 16-bit characters) or ISO
-/// 9660's names.
-fn disc_in_image(start: &[u8]) -> Option<Disc> {
-    let has = |mark: &[u8]| start.windows(mark.len()).any(|w| w == mark);
-    if has(b"\x08BDMV") || has(b"\x10\x00B\x00D\x00M\x00V") {
-        Some(Disc::BluRay)
-    } else if has(b"VIDEO_TS") {
-        Some(Disc::Dvd)
-    } else {
-        None
+/// The names of a disc's folder in an image: UDF's file identifiers (a
+/// length's byte, then 8- or 16-bit characters) or ISO 9660's names.
+const DISC_MARKS: [(&[u8], Disc); 3] = [
+    (b"\x08BDMV", Disc::BluRay),
+    (b"\x10\x00B\x00D\x00M\x00V", Disc::BluRay),
+    (b"VIDEO_TS", Disc::Dvd),
+];
+
+/// How much of an image is read at a time by [`disc_in_image`].
+const IMAGE_CHUNK: usize = 64 * 1024;
+
+/// The disc whose folder's name is in the first `limit` bytes of `image`,
+/// read a piece at a time up to the first name found: a DVD's comes in its
+/// first 600 KB at most (ISO 9660's root, some 40 KB in), so a disc is not
+/// read to the limit, only an image of something else is (on the UI
+/// thread, for each image of a folder filled in: 4 MB each before). In one
+/// piece a Blu-ray's name wins over a DVD's.
+fn disc_in_image(mut image: impl std::io::Read, limit: u64) -> Option<Disc> {
+    let overlap = DISC_MARKS.iter().map(|(m, _)| m.len()).max().unwrap_or(1) - 1;
+    let mut buf = vec![0u8; overlap + IMAGE_CHUNK];
+    // The end of the piece before, kept: a name may straddle two pieces.
+    let mut kept = 0;
+    let mut left = limit;
+    while left > 0 {
+        let want = IMAGE_CHUNK.min(usize::try_from(left).unwrap_or(IMAGE_CHUNK));
+        let read = match image.read(&mut buf[kept..kept + want]) {
+            Ok(0) => return None,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
+        left -= read as u64;
+        let piece = &buf[..kept + read];
+        let found = DISC_MARKS
+            .iter()
+            .find(|(mark, _)| piece.windows(mark.len()).any(|w| w == *mark));
+        if let Some((_, disc)) = found {
+            return Some(*disc);
+        }
+        kept = overlap.min(piece.len());
+        let from = piece.len() - kept;
+        buf.copy_within(from..from + kept, 0);
     }
+    None
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1089,6 +1116,56 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An image read a piece at a time: a name across two pieces is found,
+    /// the reading stops at the first piece with one, and goes no further
+    /// than the limit.
+    #[test]
+    fn images_are_read_up_to_the_disc_name() {
+        struct Counted<'a>(std::io::Cursor<&'a [u8]>, u64);
+        impl std::io::Read for Counted<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.0.read(buf)?;
+                self.1 += n as u64;
+                Ok(n)
+            }
+        }
+        let image = |at: usize, mark: &[u8]| {
+            let mut bytes = vec![0u8; 8 * IMAGE_CHUNK];
+            bytes[at..at + mark.len()].copy_from_slice(mark);
+            bytes
+        };
+        let read = |bytes: &[u8], limit: u64| {
+            let mut counted = Counted(std::io::Cursor::new(bytes), 0);
+            (disc_in_image(&mut counted, limit), counted.1)
+        };
+        // Across the first two pieces, both of its kinds.
+        for (mark, disc) in [
+            (&b"VIDEO_TS"[..], Disc::Dvd),
+            (b"\x10\x00B\x00D\x00M\x00V", Disc::BluRay),
+        ] {
+            let bytes = image(IMAGE_CHUNK - 3, mark);
+            assert_eq!(read(&bytes, 1 << 30), (Some(disc), 2 * IMAGE_CHUNK as u64));
+        }
+        // At 40 KB: one piece read, not the whole probe.
+        let dvd = image(40 * 1024, b"VIDEO_TS");
+        assert_eq!(
+            read(&dvd, IMAGE_PROBE),
+            (Some(Disc::Dvd), IMAGE_CHUNK as u64)
+        );
+        // In one piece a Blu-ray's name wins, even after a DVD's.
+        let mut both = image(100, b"VIDEO_TS");
+        both[200..205].copy_from_slice(b"\x08BDMV");
+        assert_eq!(read(&both, IMAGE_PROBE).0, Some(Disc::BluRay));
+        // Past the limit, or none at all: everything up to it is read.
+        let late = image(5 * IMAGE_CHUNK, b"VIDEO_TS");
+        assert_eq!(
+            read(&late, 3 * IMAGE_CHUNK as u64 + 10),
+            (None, 3 * IMAGE_CHUNK as u64 + 10)
+        );
+        let none = image(0, b"SETUP.EXE");
+        assert_eq!(read(&none, 1 << 30), (None, none.len() as u64));
+    }
 
     #[test]
     fn disc_folders_play_as_discs() {
