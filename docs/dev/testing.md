@@ -21,6 +21,7 @@ METALMPV_TRACE=2                 # also mpv's verbose messages
 METALMPV_HWDEC=nvdec             # force mpv's hwdec option (measurements)
 METALMPV_MPV="name=value;…"      # extra mpv options (measurements, diagnostics)
 METALMPV_RENDERER=gpu-next       # mpv's gpu-next renderer instead of gpu (libmpv of client API 2.7 and later)
+METALMPV_ICC=<file.icm>          # this ICC profile instead of the monitor's (a screen without one of its own; with the setting on)
 ```
 
 ## Sample files

@@ -314,9 +314,12 @@ impl App {
 
     /// mpv draws the picture as the settings say (`quality.rs`): only what
     /// changed is given, also the screen's refresh rate for the smooth
-    /// motion when the window goes to another monitor or the rate changes.
+    /// motion and its colour profile when the window goes to another
+    /// monitor or they change.
     pub(super) fn follow_quality(&mut self) {
+        self.follow_screen();
         let s = &self.settings;
+        let screen = self.screen.as_ref();
         let wanted = crate::quality::Quality {
             scaling: s.scaling,
             shaders: if s.shaders_on {
@@ -325,11 +328,8 @@ impl App {
                 Vec::new()
             },
             smooth: s.smooth_motion,
-            refresh: if s.smooth_motion {
-                self.refresh_rate()
-            } else {
-                None
-            },
+            refresh: screen.and_then(|sc| sc.refresh).filter(|_| s.smooth_motion),
+            icc: self.icc(),
         };
         if self.quality.as_ref() == Some(&wanted) {
             return;
@@ -337,6 +337,10 @@ impl App {
         let Some(player) = &self.player else {
             return;
         };
+        if wanted.icc.is_some() {
+            // mpv writes its LUTs there but makes no folder.
+            let _ = std::fs::create_dir_all(crate::quality::icc_cache_dir());
+        }
         for (name, value) in wanted.changes(self.quality.as_ref()) {
             log::debug!("quality: {name}={value}");
             player.mpv().set(name, &crate::mpv::Value::Str(value));
@@ -344,27 +348,49 @@ impl App {
         self.quality = Some(wanted);
     }
 
-    /// The refresh rate of the window's screen, read again every few
-    /// seconds (a mode changed) or when the window is on another monitor.
-    fn refresh_rate(&mut self) -> Option<f64> {
+    /// The colour profile mpv is to use: the screen's own while the setting
+    /// is on.
+    pub(super) fn icc(&self) -> Option<std::path::PathBuf> {
+        match self.screen.as_ref().map(|sc| &sc.colour) {
+            Some(win::ColourProfile::File(path)) if self.settings.icc_profile => Some(path.clone()),
+            _ => None,
+        }
+    }
+
+    /// What is known of the window's screen, read again every few seconds
+    /// (a mode or profile changed) or when the window is on another monitor.
+    fn follow_screen(&mut self) {
         const AGAIN: Duration = Duration::from_secs(3);
-        let hwnd = self.hwnd?;
+        let Some(hwnd) = self.hwnd else {
+            return;
+        };
         let monitor = win::monitor_of(hwnd);
-        if let Some((m, at, rate)) = self.refresh
-            && m == monitor
-            && at.elapsed() < AGAIN
-        {
-            return rate;
-        }
-        let rate = win::refresh_rate(hwnd);
         if self
-            .refresh
-            .is_none_or(|(m, _, r)| m != monitor || r != rate)
+            .screen
+            .as_ref()
+            .is_some_and(|sc| sc.monitor == monitor && sc.at.elapsed() < AGAIN)
         {
-            log::debug!("screen refresh rate: {rate:?}");
+            return;
         }
-        self.refresh = Some((monitor, Instant::now(), rate));
-        rate
+        let refresh = win::refresh_rate(hwnd);
+        // A profile to try instead of the monitor's.
+        let colour = match std::env::var_os("METALMPV_ICC") {
+            Some(file) => win::ColourProfile::File(file.into()),
+            None => win::colour_profile(hwnd),
+        };
+        let old = self.screen.as_ref();
+        if old.is_none_or(|sc| sc.monitor != monitor || sc.refresh != refresh) {
+            log::debug!("screen refresh rate: {refresh:?}");
+        }
+        if old.is_none_or(|sc| sc.monitor != monitor || sc.colour != colour) {
+            log::debug!("screen colour profile: {colour:?}");
+        }
+        self.screen = Some(Screen {
+            monitor,
+            at: Instant::now(),
+            refresh,
+            colour,
+        });
     }
 
     /// mpv's options of the picture as shown, for the second cores (the

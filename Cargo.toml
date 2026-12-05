@@ -64,6 +64,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",                 # CreateMutexW's attributes (instance.rs)
     "Win32_System_Registry",          # the file types (assoc.rs)
     "Win32_System_Threading",         # CreateMutexW (instance.rs)
+    "Win32_UI_ColorSystem",           # GetICMProfileW: the monitor's colour profile
     "Win32_UI_Shell",                 # ShellExecuteW, SHChangeNotify (assoc.rs)
     "Win32_UI_WindowsAndMessaging",   # SW_SHOWNORMAL, the message-only window
 ] }

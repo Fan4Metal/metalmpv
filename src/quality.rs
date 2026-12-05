@@ -1,7 +1,8 @@
 //! How the picture is drawn: the scaling (`settings.scaling`), the user's
-//! own shaders (`settings.shaders`) and the smooth motion
-//! (`settings.smooth_motion`). `App::follow_quality` gives mpv a
-//! [`Quality`] whenever it differs from the one given last.
+//! own shaders (`settings.shaders`), the smooth motion
+//! (`settings.smooth_motion`) and the monitor's colour profile
+//! (`settings.icc_profile`). `App::follow_quality` gives mpv a [`Quality`]
+//! whenever it differs from the one given last.
 
 use std::path::{Path, PathBuf};
 
@@ -112,6 +113,19 @@ pub struct Quality {
     /// mpv keeps to the sound.
     pub smooth: bool,
     pub refresh: Option<f64>,
+    /// The ICC profile of the window's monitor (`icc-profile`): mpv converts
+    /// the picture's colours to the screen's through a 3D LUT made from it
+    /// (lcms2). The render API tells mpv nothing of the screen, so
+    /// `icc-profile-auto` would find nothing: the app finds it
+    /// (`win::colour_profile`).
+    pub icc: Option<PathBuf>,
+}
+
+/// Where mpv keeps the 3D LUTs it made from ICC profiles (`icc-cache-dir`):
+/// making one takes a while, on the thread that renders. Not mpv's own
+/// default, a folder `mpv` in the user's cache.
+pub fn icc_cache_dir() -> PathBuf {
+    std::env::temp_dir().join("MetalMPV").join("icc")
 }
 
 impl Quality {
@@ -136,6 +150,17 @@ impl Quality {
         options.push((
             "display-fps-override",
             format!("{:.6}", self.refresh.filter(|_| self.smooth).unwrap_or(0.0)),
+        ));
+        options.push((
+            "icc-cache-dir",
+            icc_cache_dir().to_string_lossy().into_owned(),
+        ));
+        options.push((
+            "icc-profile",
+            self.icc
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
         ));
         options
     }
@@ -191,6 +216,7 @@ mod tests {
             shaders: Vec::new(),
             smooth: true,
             refresh: None,
+            icc: None,
         };
         let get = |q: &Quality, k: &str| {
             q.options()
@@ -215,6 +241,34 @@ mod tests {
                 .all(|(k, _)| *k == "scale" || *k == "cscale" || *k == "dscale")
         );
         assert_eq!(q.changes(Some(&q)), Vec::new());
+    }
+
+    const SRGB: &str = r"C:\Windows\System32\spool\drivers\color\sRGB Color Space Profile.icm";
+
+    #[test]
+    fn icc_profile() {
+        let mut q = Quality {
+            scaling: Scaling::Standard,
+            shaders: Vec::new(),
+            smooth: false,
+            refresh: None,
+            icc: None,
+        };
+        let all = q.changes(None);
+        let at = |k: &str| all.iter().position(|(n, _)| *n == k).unwrap();
+        // The cache's place first, so the first LUT goes there.
+        assert!(at("icc-cache-dir") < at("icc-profile"));
+        assert_eq!(all[at("icc-profile")].1, "");
+        let before = q.clone();
+        q.icc = Some(PathBuf::from(SRGB));
+        assert_eq!(
+            q.changes(Some(&before)),
+            vec![("icc-profile", SRGB.to_owned())]
+        );
+        assert_eq!(
+            before.changes(Some(&q)),
+            vec![("icc-profile", String::new())]
+        );
     }
 
     /// The standard scaling is mpv's own, and every level's options and the
@@ -246,6 +300,7 @@ mod tests {
                 shaders: Vec::new(),
                 smooth: true,
                 refresh: Some(144.0),
+                icc: (scaling == Scaling::High).then(|| PathBuf::from(SRGB)),
             };
             for (name, value) in q.options() {
                 mpv.set(name, &Value::Str(value.clone()));
@@ -263,5 +318,17 @@ mod tests {
         let rate = crate::win::refresh_rate(desktop as isize);
         println!("refresh rate: {rate:?}");
         assert!(rate.is_some_and(|r| r > 20.0));
+    }
+
+    /// The colour profile of the primary screen.
+    #[test]
+    #[ignore = "reads the screen's settings"]
+    fn colour_profile() {
+        let desktop = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetDesktopWindow() };
+        let profile = crate::win::colour_profile(desktop as isize);
+        println!("colour profile: {profile:?}");
+        if let crate::win::ColourProfile::File(path) = profile {
+            assert!(path.is_file());
+        }
     }
 }

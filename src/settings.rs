@@ -32,6 +32,7 @@ const SCALING: &str = "scaling";
 const SHADERS: &str = "shaders";
 const SHADERS_ON: &str = "shaders_on";
 const SMOOTH_MOTION: &str = "smooth_motion";
+const ICC_PROFILE: &str = "icc_profile";
 const FILL_PLAYLIST: &str = "fill_playlist_from_folder";
 const FILL_AUDIO_ONLY: &str = "fill_playlist_audio_only";
 const CHANNEL_LOGOS: &str = "channel_logos";
@@ -506,6 +507,8 @@ pub struct Settings {
     pub shaders_on: bool,
     /// Smooth motion: frames to the screen's beat, blended between them.
     pub smooth_motion: bool,
+    /// The colours converted to the monitor's ICC profile (`quality.rs`).
+    pub icc_profile: bool,
     /// Opening one file lists the media files of its folder.
     pub fill_playlist: bool,
     /// ... only for a sound file, and only with the folder's sound files.
@@ -690,6 +693,7 @@ impl Default for Settings {
             shaders: Vec::new(),
             shaders_on: true,
             smooth_motion: false,
+            icc_profile: true,
             fill_playlist: false,
             fill_audio_only: false,
             channel_logos: true,
@@ -848,6 +852,7 @@ impl Settings {
                 .unwrap_or_default(),
             shaders_on: flag(SHADERS_ON, d.shaders_on),
             smooth_motion: flag(SMOOTH_MOTION, d.smooth_motion),
+            icc_profile: flag(ICC_PROFILE, d.icc_profile),
             fill_playlist: flag(FILL_PLAYLIST, d.fill_playlist),
             fill_audio_only: flag(FILL_AUDIO_ONLY, d.fill_audio_only),
             channel_logos: flag(CHANNEL_LOGOS, d.channel_logos),
@@ -1137,6 +1142,7 @@ impl Settings {
         storage.set_string(SHADERS, shaders.join("\n"));
         storage.set_string(SHADERS_ON, self.shaders_on.to_string());
         storage.set_string(SMOOTH_MOTION, self.smooth_motion.to_string());
+        storage.set_string(ICC_PROFILE, self.icc_profile.to_string());
         storage.set_string(FILL_PLAYLIST, self.fill_playlist.to_string());
         storage.set_string(FILL_AUDIO_ONLY, self.fill_audio_only.to_string());
         storage.set_string(CHANNEL_LOGOS, self.channel_logos.to_string());
@@ -1414,6 +1420,7 @@ mod tests {
             ],
             shaders_on: false,
             smooth_motion: true,
+            icc_profile: false,
             fill_playlist: true,
             fill_audio_only: true,
             channel_logos: false,

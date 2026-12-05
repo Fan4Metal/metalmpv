@@ -261,6 +261,8 @@ impl App {
     /// B's events, what it is given of A's picture, and B kept on A's
     /// frame; every frame, also while minimised.
     pub(super) fn follow_compare(&mut self, ctx: &egui::Context, minimized: bool) {
+        // The same screen as A's.
+        let icc = self.icc();
         let Some(c) = &mut self.compare else {
             return;
         };
@@ -319,6 +321,7 @@ impl App {
             },
             smooth: false,
             refresh: None,
+            icc,
         };
         if c.quality.as_ref() != Some(&quality) {
             for (name, value) in quality.changes(c.quality.as_ref()) {

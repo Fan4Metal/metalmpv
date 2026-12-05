@@ -583,22 +583,30 @@ pub fn monitor_of(hwnd: isize) -> isize {
     unsafe { MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST) as isize }
 }
 
-/// The refresh rate of the monitor the window is mostly on, exactly
-/// (59.94 Hz as 60000/1001: `EnumDisplaySettings` says 59): the display
-/// configuration's path whose source is that monitor's GDI device.
-pub fn refresh_rate(hwnd: isize) -> Option<f64> {
-    use windows_sys::Win32::Devices::Display::{
-        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_MODE_INFO,
-        DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo,
-        GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
-    };
+/// The GDI device name (`\\.\DISPLAY1`, without the nul) of the monitor
+/// the window is mostly on.
+fn monitor_device(hwnd: isize) -> Option<Vec<u16>> {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFOEXW};
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
     if unsafe { GetMonitorInfoW(monitor_of(hwnd) as _, (&raw mut info).cast()) } == 0 {
         return None;
     }
-    let device = &info.szDevice[..info.szDevice.iter().position(|c| *c == 0)?];
+    let end = info.szDevice.iter().position(|c| *c == 0)?;
+    Some(info.szDevice[..end].to_vec())
+}
+
+/// The display configuration's path whose source is the GDI device of the
+/// monitor the window is mostly on.
+fn display_path(
+    hwnd: isize,
+) -> Option<windows_sys::Win32::Devices::Display::DISPLAYCONFIG_PATH_INFO> {
+    use windows_sys::Win32::Devices::Display::{
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_MODE_INFO,
+        DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo,
+        GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+    };
+    let device = monitor_device(hwnd)?;
     let (mut paths, mut modes) = (0u32, 0u32);
     if unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes) } != 0 {
         return None;
@@ -619,21 +627,114 @@ pub fn refresh_rate(hwnd: isize) -> Option<f64> {
         return None;
     }
     path_info.truncate(paths as usize);
-    path_info.iter().find_map(|path| {
+    path_info.into_iter().find(|path| {
         let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
         name.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
         name.header.size = std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
         name.header.adapterId = path.sourceInfo.adapterId;
         name.header.id = path.sourceInfo.id;
         if unsafe { DisplayConfigGetDeviceInfo(&mut name.header) } != 0 {
-            return None;
+            return false;
         }
         let gdi = &name.viewGdiDeviceName;
-        let gdi = &gdi[..gdi.iter().position(|c| *c == 0).unwrap_or(gdi.len())];
-        let rate = path.targetInfo.refreshRate;
-        (gdi == device && rate.Denominator != 0 && rate.Numerator != 0)
-            .then(|| f64::from(rate.Numerator) / f64::from(rate.Denominator))
+        &gdi[..gdi.iter().position(|c| *c == 0).unwrap_or(gdi.len())] == device.as_slice()
     })
+}
+
+/// The refresh rate of the monitor the window is mostly on, exactly
+/// (59.94 Hz as 60000/1001: `EnumDisplaySettings` says 59), from its
+/// display configuration's path.
+pub fn refresh_rate(hwnd: isize) -> Option<f64> {
+    let rate = display_path(hwnd)?.targetInfo.refreshRate;
+    (rate.Denominator != 0 && rate.Numerator != 0)
+        .then(|| f64::from(rate.Numerator) / f64::from(rate.Denominator))
+}
+
+/// The colour profile of the monitor the window is mostly on, as mpv's own
+/// window finds it (`CreateICW` on the monitor's device, `GetICMProfileW`).
+pub fn colour_profile(hwnd: isize) -> ColourProfile {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::path::PathBuf;
+    use windows_sys::Win32::Graphics::Gdi::{CreateICW, DeleteDC};
+    use windows_sys::Win32::UI::ColorSystem::GetICMProfileW;
+    if advanced_colour(hwnd) {
+        return ColourProfile::Windows;
+    }
+    let Some(mut device) = monitor_device(hwnd) else {
+        return ColourProfile::None;
+    };
+    device.push(0);
+    let ic = unsafe {
+        CreateICW(
+            std::ptr::null(),
+            device.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if ic.is_null() {
+        return ColourProfile::None;
+    }
+    let mut name = [0u16; 261];
+    let mut size = name.len() as u32;
+    let found = unsafe { GetICMProfileW(ic, &mut size, name.as_mut_ptr()) } != 0;
+    unsafe { DeleteDC(ic) };
+    if !found {
+        return ColourProfile::None;
+    }
+    let end = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+    let path = PathBuf::from(OsString::from_wide(&name[..end]));
+    // What Windows reports for a monitor no profile was given to: nothing
+    // known of the screen, and converting to its curve would only lighten
+    // the shadows.
+    let default = path
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case(SRGB_DEFAULT));
+    if default || !path.is_file() {
+        ColourProfile::None
+    } else {
+        ColourProfile::File(path)
+    }
+}
+
+/// The file name of the profile Windows gives a monitor without one of its
+/// own.
+const SRGB_DEFAULT: &str = "sRGB Color Space Profile.icm";
+
+/// What [`colour_profile`] found.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ColourProfile {
+    /// The monitor's own profile.
+    File(std::path::PathBuf),
+    /// No profile of its own (Windows' sRGB one, or none).
+    None,
+    /// Windows manages the colour itself (HDR or automatic colour
+    /// management on): it converts the picture given as sRGB.
+    Windows,
+}
+
+/// Whether Windows' advanced colour (HDR, or Windows 11's automatic colour
+/// management of an SDR screen) is on for the monitor the window is on.
+fn advanced_colour(hwnd: isize) -> bool {
+    use windows_sys::Win32::Devices::Display::{
+        DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO,
+        DisplayConfigGetDeviceInfo,
+    };
+    let Some(path) = display_path(hwnd) else {
+        return false;
+    };
+    let mut info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
+    info.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+    info.header.size = std::mem::size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32;
+    info.header.adapterId = path.targetInfo.adapterId;
+    info.header.id = path.targetInfo.id;
+    if unsafe { DisplayConfigGetDeviceInfo(&mut info.header) } != 0 {
+        return false;
+    }
+    // advancedColorEnabled (bit 1), wideColorEnforced (bit 2).
+    let bits = unsafe { info.Anonymous.value };
+    bits & 0b110 != 0
 }
 
 /// The work area (left, top, right, bottom in pixels: the screen without

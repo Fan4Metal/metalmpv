@@ -92,6 +92,16 @@ const PAINTED_TO_SHOW: u64 = 3;
 /// The storage key of where the files were left (`resume.rs`).
 const POSITIONS_KEY: &str = "resume_positions";
 
+/// The window's screen as read last (`App::follow_screen`).
+struct Screen {
+    /// The monitor read and when.
+    monitor: isize,
+    at: Instant,
+    /// For the smooth motion.
+    refresh: Option<f64>,
+    colour: win::ColourProfile,
+}
+
 pub struct App {
     settings: Settings,
     /// The quit under way is for the update's installer, started by
@@ -206,9 +216,8 @@ pub struct App {
     thumbs: Option<crate::thumbs::Thumbs>,
     /// How the picture is drawn, as mpv was given it last (`quality.rs`).
     quality: Option<crate::quality::Quality>,
-    /// The screen's refresh rate for the smooth motion: the monitor it was
-    /// read for and when.
-    refresh: Option<(isize, Instant, Option<f64>)>,
+    /// What is known of the window's screen (`App::follow_screen`).
+    screen: Option<Screen>,
     /// The file being loaded gets the tracks most like the last chosen
     /// (`prefer_last_tracks`), once it is loaded (`pick_ready`).
     pick_tracks: bool,
@@ -494,7 +503,7 @@ impl App {
             session: crate::session::Stored::Unknown,
             thumbs: None,
             quality: None,
-            refresh: None,
+            screen: None,
             pick_tracks: false,
             pick_second: false,
             pick_ready: false,
@@ -1045,6 +1054,7 @@ impl eframe::App for App {
             &mut self.settings,
             &mut self.updates,
             state.hwdec.as_deref(),
+            self.screen.as_ref().map(|sc| &sc.colour),
         );
         if changed.keys {
             crate::keymap::publish(&self.settings.keys);

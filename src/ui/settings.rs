@@ -22,6 +22,7 @@ use crate::settings::{
     OSD_SCALE_RANGE, OnTop, Settings, WindowOnOpen,
 };
 use crate::update::{Status, Updates, release_url, version_of};
+use crate::win::ColourProfile;
 
 /// The size of the window's content in points.
 const SIZE: egui::Vec2 = vec2(820.0, 560.0);
@@ -150,13 +151,14 @@ impl SettingsDialog {
 
     /// Draw the window while it is open, editing `settings` and `updates`
     /// in place (the language is applied at once); `hwdec_current` is the
-    /// decoder mpv uses now.
+    /// decoder mpv uses now, `colour` the window's screen's profile.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         settings: &mut Settings,
         updates: &mut Updates,
         hwdec_current: Option<&str>,
+        colour: Option<&ColourProfile>,
     ) -> Changed {
         let mut changed = Changed::default();
         if !self.open {
@@ -276,7 +278,9 @@ impl SettingsDialog {
                                 Page::Updates => updates_page(ui, updates),
                                 Page::Playback => playback(ui, settings, &mut changed),
                                 Page::Tracks => tracks_page(ui, settings),
-                                Page::Video => video(ui, settings, hwdec_current, &mut changed),
+                                Page::Video => {
+                                    video(ui, settings, hwdec_current, colour, &mut changed)
+                                }
                                 Page::Files => self.file_types.show(ui),
                                 Page::Keys => self.keys_page(ui, &mut settings.keys, &mut changed),
                             });
@@ -1358,7 +1362,13 @@ fn language_list(ui: &mut Ui, id: &str, list: &mut Vec<String>) {
 }
 
 /// The video page; whether hardware decoding was switched.
-fn video(ui: &mut Ui, settings: &mut Settings, hwdec_current: Option<&str>, changed: &mut Changed) {
+fn video(
+    ui: &mut Ui,
+    settings: &mut Settings,
+    hwdec_current: Option<&str>,
+    colour: Option<&ColourProfile>,
+    changed: &mut Changed,
+) {
     section(ui, tr!("Decoding", "Декодирование"), |ui| {
         changed.hwdec |= row(
             ui,
@@ -1385,6 +1395,7 @@ fn video(ui: &mut Ui, settings: &mut Settings, hwdec_current: Option<&str>, chan
         );
     });
     changed.add_shaders |= quality_section(ui, settings);
+    colour_section(ui, settings, colour);
     section(
         ui,
         tr!("Fullscreen", "Полноэкранный режим"),
@@ -1614,6 +1625,59 @@ fn quality_section(ui: &mut Ui, settings: &mut Settings) -> bool {
 }
 
 /// How the video map (`Ctrl+M`, `video_map.rs`) is laid out.
+/// The colours on the screen (`quality.rs`): converted to the monitor's
+/// ICC profile, and which profile the window's monitor has.
+fn colour_section(ui: &mut Ui, settings: &mut Settings, colour: Option<&ColourProfile>) {
+    section(ui, tr!("Screen colours", "Цвета экрана"), |ui| {
+        row(
+            ui,
+            tr!("Monitor's colour profile", "Цветовой профиль монитора"),
+            Some(tr!(
+                "Colours are converted to the profile Windows has for the monitor the window is on (Display settings, Colour management), so they are true on a wide-gamut or calibrated screen. A monitor without a profile of its own shows the picture as before.",
+                "Цвета пересчитываются под профиль, заданный в Windows для монитора, на котором окно (параметры дисплея, управление цветом), и на широкоохватном или откалиброванном экране выглядят верно. На мониторе без своего профиля изображение не меняется."
+            )),
+            50.0,
+            |ui| switch(ui, &mut settings.icc_profile),
+        );
+        divider(ui);
+        let (text, path) = match colour {
+            Some(ColourProfile::File(path)) => (
+                path.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                Some(path.display().to_string()),
+            ),
+            Some(ColourProfile::Windows) => (
+                tr!(
+                    "Windows manages the colours (HDR)",
+                    "Цветом управляет Windows (HDR)"
+                )
+                .to_owned(),
+                None,
+            ),
+            Some(ColourProfile::None) => (
+                tr!("None of its own (sRGB)", "Своего нет (sRGB)").to_owned(),
+                None,
+            ),
+            None => ("—".to_owned(), None),
+        };
+        row(
+            ui,
+            tr!("This monitor's profile", "Профиль этого монитора"),
+            None,
+            260.0,
+            |ui| {
+                let label = ui.add(
+                    egui::Label::new(RichText::new(text).color(style::TEXT_BRIGHT)).truncate(),
+                );
+                if let Some(path) = path {
+                    label.on_hover_text(path);
+                }
+            },
+        );
+    });
+}
+
 fn video_map_section(ui: &mut Ui, settings: &mut Settings) {
     use crate::video_map::{COLUMNS, ROWS, WIDTHS};
     section(ui, tr!("Video map", "Карта видео"), |ui| {
@@ -2625,6 +2689,7 @@ fn reset(settings: &mut Settings, updates: &mut Updates, changed: &mut Changed) 
     settings.scaling = d.scaling;
     settings.shaders_on = d.shaders_on;
     settings.smooth_motion = d.smooth_motion;
+    settings.icc_profile = d.icc_profile;
     settings.fill_playlist = d.fill_playlist;
     settings.fill_audio_only = d.fill_audio_only;
     settings.channel_logos = d.channel_logos;
