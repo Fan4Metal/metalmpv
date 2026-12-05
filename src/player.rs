@@ -1710,6 +1710,9 @@ impl Player {
                 "frame-back-step"
             }],
         );
+        // mpv's pause for the step, not its own at a DVD's end: a step on a
+        // still frame was taken for the disc's end and the next file played.
+        self.pause_asked = !self.state.paused;
         self.state.paused = true;
     }
 
