@@ -1514,14 +1514,14 @@ impl Player {
         // File-local options: the next file starts afresh.
         let id = |n: Option<i64>| n.map_or("no".to_owned(), |n| n.to_string());
         let mut options = Vec::new();
-        let (source, device) = crate::playlist::mpv_source(path);
+        let ((source, device), dvd) = crate::playlist::mpv_source_and_dvd(path);
         // mpv's path is then the protocol's: the image's is shown for it.
         self.state.image_source = device.as_ref().map(|(_, v)| (source.clone(), v.clone()));
         if let Some((name, value)) = &device {
             // `%length%`: the value as it is, commas and all.
             options.push(format!("{name}=%{}%{value}", value.len()));
         }
-        self.state.dvd = crate::playlist::is_dvd(path);
+        self.state.dvd = dvd;
         self.state.still = false;
         if let Some(t) = start {
             options.push(format!("start={t:.3}"));

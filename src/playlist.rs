@@ -1023,18 +1023,35 @@ pub enum Disc {
 /// list of the disc's `.VOB` files played one after another: such an
 /// image goes by the disc's protocol with the image as its device. Reads
 /// the start of a `.img`.
-pub fn mpv_source(path: &Path) -> (String, Option<(&'static str, String)>) {
+pub fn mpv_source(path: &Path) -> Source {
+    let read = (!is_iso(path)).then(|| disc_image(path)).flatten();
+    source_of(path, read)
+}
+
+/// What mpv is given to play a file, and the option that goes with it.
+pub type Source = (String, Option<(&'static str, String)>);
+
+/// [`mpv_source`], and whether `path` plays a DVD (its folder's
+/// `VIDEO_TS.IFO` or its image), for a file loaded: an image's start is
+/// read once.
+pub fn mpv_source_and_dvd(path: &Path) -> (Source, bool) {
+    let image = disc_image(path);
+    let dvd = matches!(disc_of(path), Some((Disc::Dvd, _))) || image == Some(Disc::Dvd);
+    (source_of(path, image), dvd)
+}
+
+/// [`mpv_source`] of `path`, an image of `disc` or not.
+fn source_of(path: &Path, disc: Option<Disc>) -> Source {
     let image = || path.to_string_lossy().into_owned();
-    if !has_extension(path, &["iso"]) {
-        match disc_image(path) {
-            Some(Disc::Dvd) => return ("dvd://".to_owned(), Some(("dvd-device", image()))),
-            Some(Disc::BluRay) => {
-                return ("bluray://".to_owned(), Some(("bluray-device", image())));
-            }
-            None => {}
-        }
+    match disc.filter(|_| !is_iso(path)) {
+        Some(Disc::Dvd) => ("dvd://".to_owned(), Some(("dvd-device", image()))),
+        Some(Disc::BluRay) => ("bluray://".to_owned(), Some(("bluray-device", image()))),
+        None => (image(), None),
     }
-    (image(), None)
+}
+
+fn is_iso(path: &Path) -> bool {
+    has_extension(path, &["iso"])
 }
 
 /// The file a DVD or Blu-ray in folder `dir` is played by: `dir` holds
@@ -1064,7 +1081,9 @@ pub fn disc_of(path: &Path) -> Option<(Disc, &Path)> {
 }
 
 /// Whether `path` plays a DVD: its folder's `VIDEO_TS.IFO` or its image
-/// (whose start is read).
+/// (whose start is read). `Player::load` takes it with the source,
+/// [`mpv_source_and_dvd`].
+#[cfg(test)]
 pub fn is_dvd(path: &Path) -> bool {
     matches!(disc_of(path), Some((Disc::Dvd, _))) || disc_image(path) == Some(Disc::Dvd)
 }
@@ -1368,6 +1387,17 @@ mod tests {
             )
         );
         assert!(is_dvd(&dvd_img));
+        // Both at once, as `Player::load` takes them.
+        for path in [
+            &dvd_iso, &bd_iso, &film, &setup, &setup_img, &dvd_img, &ifo, &bdmv,
+        ] {
+            assert_eq!(
+                mpv_source_and_dvd(path),
+                (mpv_source(path), is_dvd(path)),
+                "{}",
+                path.display()
+            );
+        }
         assert_eq!(file_title(&dvd_iso), "Disk 3.iso");
         std::fs::remove_dir_all(&dir).unwrap();
         // A drive's root, without a name of its own.
