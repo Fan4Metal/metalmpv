@@ -1308,9 +1308,15 @@ impl Settings {
 /// eframe's storage is a RON map of strings (`"key": "value"`) whose
 /// writer is not public. The entry is replaced where it is, else put first
 /// in the map; a file missing or empty (the portable archive's) becomes a
-/// map of that entry alone.
+/// map of that entry alone. One that cannot be read (held by another
+/// program, not UTF-8) is left as it is: written over, it lost every
+/// other setting.
 pub fn store_check_updates(file: &Path, on: bool) -> std::io::Result<()> {
-    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -1382,6 +1388,19 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "{\n  \"check_updates\": \"true\",\n}\n"
+        );
+        // A file that cannot be read is left alone, not written over.
+        let unreadable = b"{\n  \"theme\": \"\xff\",\n}\n";
+        std::fs::write(&path, unreadable).unwrap();
+        assert!(store_check_updates(&path, true).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), unreadable);
+        std::fs::remove_file(&path).unwrap();
+        // None yet: made.
+        store_check_updates(&path, true).unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("check_updates")
         );
         std::fs::remove_file(path).unwrap();
     }
