@@ -143,6 +143,10 @@ impl App {
             playlist_detached: self.settings.playlist_detached,
             info_overlay: self.settings.info_overlay,
             compare: (self.settings.compare_mode, self.compare.is_some()),
+            after: self.after,
+            sleep_timer: self
+                .sleep_timer
+                .map(|t| (t.minutes, t.left(Instant::now()))),
             bookmarks: self
                 .settings
                 .bookmarks

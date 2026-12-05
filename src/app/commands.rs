@@ -233,7 +233,8 @@ impl App {
                 // tracks window, the panel, the fullscreen playlist, then
                 // fullscreen, the mini player, the interface after 7, then
                 // the program (as its close button: the settings are saved).
-                if self.info.close() {
+                // Before all, the countdown of the end's action.
+                if self.cancel_countdown() || self.info.close() {
                 } else if self.tracks_window.open {
                     self.tracks_window.open = false;
                 } else if self.video_panel.open {
@@ -405,11 +406,16 @@ impl App {
             }
             Cmd::SetRepeat(repeat) => {
                 self.settings.repeat = repeat;
+                let wanted = self.loop_file_wanted();
                 if let Some(player) = &mut self.player {
-                    player.set_loop_file(repeat == Repeat::One);
+                    player.set_loop_file(wanted);
                 }
                 self.osd.show(Osd::Repeat(repeat));
             }
+            Cmd::SetAfter(action) => self.set_after(action, self.after.1),
+            Cmd::SetAfterWhen(when) => self.set_after(self.after.0, when),
+            Cmd::SetSleepTimer(minutes) => self.set_sleep_timer(minutes),
+            Cmd::CycleSleepTimer => self.cycle_sleep_timer(),
             Cmd::ToggleTracks => {
                 if !state.idle || self.tracks_window.open {
                     self.tracks_window.toggle();

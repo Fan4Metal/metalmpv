@@ -77,6 +77,7 @@ A file is opened with the **Open** button (the eject symbol, `Ctrl+O`), by dropp
 - **The playlist between runs**: with **Restore the playlist** on (the default), a start without files shows the playlist of the last run, IPTV names and groups included, with the entry that played as the current one; **Play** goes on with it from where it was left. Files opened at the start replace it.
 - **Taskbar**: the program's button shows the position as its progress (yellow while paused), and its thumbnail has the buttons **Previous file**, **Play**/**Pause** and **Next file**.
 - **Sleep**: while a video plays, the display does not turn off and the computer does not sleep; while only sound plays, the computer does not sleep, and when playback pauses or ends, Windows' power settings apply again.
+- **After playback and sleep timer**: after the file or the playlist the player closes, the computer sleeps or shuts down, or playback pauses after a set time (see [After playback](#after-playback)).
 
 </details>
 
@@ -233,6 +234,12 @@ A DVD opened from its start shows what the disc plays first (warnings, logos) an
 `Ctrl+G` or **Go to time…** in the picture's context menu opens a window with the position playing in its field, selected, so that a time typed replaces it. The field takes `1:23:45`, `83:20`, a number of seconds (`5000`), a fraction after a point or a comma (`1:23,5`), a share of the file (`50%`), or a move from the position playing (`+30`, `-1:00`, `+10%`); under the field the window shows the time this names, with its share of the file, or says that the text is not a time in this file. `Enter` or **Go** moves there to the exact frame; a time past the end goes to the end.
 
 `Ctrl+Shift+C` puts the position playing on the clipboard as text, as the bar shows it (`23:45`, or `1:23:45` in a file of an hour or more), to refer to a moment; the OSD says so. The **Copy the time** submenu of the picture's context menu, and the context menu of the time in the control bar, offer both forms, each item named by the time it copies: that one and the time to the millisecond, `00:23:45.678`, the form converters and editors take (ffmpeg, mkvmerge, subtitle editors; a point whatever the language). The second has no key at first; one can be given in the settings. Either time can be pasted into this window.
+
+### After playback
+
+The **After playback** submenu of the picture's context menu chooses what is done when playback ends: nothing (the default), stop playing (the next file does not start), close the player, put the computer to sleep, or shut it down; and when: after this file, or after the playlist (its last entry; the repeat of the list or of the file is set aside meanwhile). The choice is done once and is not kept between runs. Before the player closes or the computer sleeps or shuts down, a window counts down (10 s to close, 30 s to sleep or shut down) with **Cancel** (also `Esc`) and a button that does it at once; a minimised window is restored for it. The player saves its settings and positions first; programs with unsaved work may still hold a shutdown up.
+
+The **Sleep timer** submenu pauses playback after 15, 30, 45, 60, 90 or 120 minutes; the sound fades out over the last 30 seconds, and after the pause the volume is as it was. When **After playback** names closing, sleep or shutdown, it follows that pause instead of waiting for the end. The submenu's title shows the minutes left; a key of one's own goes through the lengths and off.
 
 ### Bookmarks
 
@@ -527,7 +534,7 @@ In the settings, the **Keyboard shortcuts** category lists the actions in groups
 - A combination another action had is taken from that action, and the page says so, with **Undo** beside.
 - A search field above the groups leaves the actions whose name or keys contain the text typed.
 - The round arrow at the right of an action puts its own keys back (taken from the action that had them, with Undo), and **Reset the keys** puts them all back. The menus and tooltips show the keys as they are set.
-- A few actions without a default key can be given one: Stop, A-B repeat: start, end, off (one key for the three in turn), Load subtitles, Load an audio track, Equalizer, Reset the equalizer (flat, off), Reset the subtitles' look, Chapter marks on the seek bar, Shaders on or off, Smooth motion on or off, Time: both, elapsed, remaining, Shuffle, Sort and Clear the playlist, Show the file in its folder, Open the folder of saved frames, Save the cover…, Playlist in a window of its own / in the player, IPTV groups in the playlist, How far files were watched in the playlist, Minimize, Maximize, Close the program and End the comparison.
+- A few actions without a default key can be given one: Stop, A-B repeat: start, end, off (one key for the three in turn), Sleep timer (the lengths and off in turn), Load subtitles, Load an audio track, Equalizer, Reset the equalizer (flat, off), Reset the subtitles' look, Chapter marks on the seek bar, Shaders on or off, Smooth motion on or off, Time: both, elapsed, remaining, Shuffle, Sort and Clear the playlist, Show the file in its folder, Open the folder of saved frames, Save the cover…, Playlist in a window of its own / in the player, IPTV groups in the playlist, How far files were watched in the playlist, Minimize, Maximize, Close the program and End the comparison.
 - The mouse wheel, the double and middle clicks and the media keys stay as described; `Ctrl+V` and `Shift+Insert` cannot be chosen, and `Ctrl+Insert` is taken as `Ctrl+C`.
 
 </details>

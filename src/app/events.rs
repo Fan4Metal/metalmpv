@@ -87,9 +87,7 @@ impl App {
                     if let Some(player) = &mut self.player {
                         player.forget_data_end();
                     }
-                    if let Some(i) = self.playlist.next_in(self.settings.repeat) {
-                        self.play(i);
-                    }
+                    self.playback_ended(ctx);
                 }
                 Happened::Failed(e) => {
                     let name = self

@@ -103,6 +103,8 @@ pub(super) fn context_menu(
     item(ui, tr!("Next file", "Следующий файл").into(), Cmd::Next);
     speed_menu(ui, state, &mut menu_cmds);
     repeat_menu(ui, state, marks.repeat, &mut menu_cmds);
+    after_menu(ui, marks.after, &mut menu_cmds);
+    sleep_timer_menu(ui, marks.sleep_timer, marks.after.0, &mut menu_cmds);
     bookmarks_menu(ui, state, &marks.bookmarks, &mut menu_cmds);
     ui.separator();
     item(
@@ -209,6 +211,10 @@ pub(super) struct Marks {
     pub(super) bookmarks: Vec<(String, bool, Option<f32>)>,
     /// How two videos are compared, and whether they are.
     pub(super) compare: (crate::compare::Mode, bool),
+    /// What is done at the end of playback, and when.
+    pub(super) after: (crate::after::Action, crate::after::When),
+    /// The sleep timer's length and what is left of it.
+    pub(super) sleep_timer: Option<(u32, Duration)>,
 }
 
 /// Comparing two videos: another chosen for the one playing, or, while
@@ -445,6 +451,88 @@ pub(super) fn repeat_menu(ui: &mut egui::Ui, state: &State, current: Repeat, out
             out,
         );
     });
+}
+
+/// What is done at the end of playback (`after.rs`), the chosen marked,
+/// then when: after this file or after the playlist.
+pub(super) fn after_menu(
+    ui: &mut egui::Ui,
+    (action, when): (crate::after::Action, crate::after::When),
+    out: &mut Vec<Cmd>,
+) {
+    use crate::after::{Action, When};
+    ui.menu_button(tr!("After playback", "По окончании"), |ui| {
+        for a in Action::ALL {
+            if ui.radio(action == a, a.label()).clicked() {
+                out.push(Cmd::SetAfter(a));
+                ui.close();
+            }
+        }
+        ui.separator();
+        for w in When::ALL {
+            let radio = egui::RadioButton::new(when == w, w.label());
+            if ui.add_enabled(action != Action::Nothing, radio).clicked() {
+                out.push(Cmd::SetAfterWhen(w));
+                ui.close();
+            }
+        }
+        ui.weak(tr!("Done once", "Выполняется один раз"));
+    });
+}
+
+/// The sleep timer: off or one of `after::TIMER_STEPS`, the chosen marked,
+/// what is left, and what is done at its end.
+pub(super) fn sleep_timer_menu(
+    ui: &mut egui::Ui,
+    timer: Option<(u32, Duration)>,
+    action: crate::after::Action,
+    out: &mut Vec<Cmd>,
+) {
+    let title = match timer {
+        Some((_, left)) => tr!(
+            format!("Sleep timer: {}", minutes_left(left)),
+            format!("Таймер сна: {}", minutes_left(left))
+        ),
+        None => tr!("Sleep timer", "Таймер сна").to_owned(),
+    };
+    ui.menu_button(title, |ui| {
+        if ui.radio(timer.is_none(), tr!("Off", "Выключен")).clicked() {
+            out.push(Cmd::SetSleepTimer(None));
+            ui.close();
+        }
+        for m in crate::after::TIMER_STEPS {
+            let text = tr!(format!("{m} min"), format!("{m} мин"));
+            if ui
+                .radio(timer.is_some_and(|(chosen, _)| chosen == m), text)
+                .clicked()
+            {
+                out.push(Cmd::SetSleepTimer(Some(m)));
+                ui.close();
+            }
+        }
+        ui.separator();
+        ui.weak(if action.counts_down() {
+            tr!(
+                format!(
+                    "At its end: a pause, then {}",
+                    action.label().to_lowercase()
+                ),
+                format!("В конце: пауза, затем «{}»", action.label())
+            )
+        } else {
+            tr!(
+                "At its end: a pause (the sound fades)".to_owned(),
+                "В конце: пауза (звук затихает)".to_owned()
+            )
+        });
+        key_line(ui, Cmd::CycleSleepTimer);
+    });
+}
+
+/// What is left of the sleep timer, in whole minutes up (`5 min left`).
+fn minutes_left(left: Duration) -> String {
+    let m = left.as_secs().div_ceil(60);
+    tr!(format!("{m} min left"), format!("осталось {m} мин"))
 }
 
 /// The playback speed: the steps of `format::SPEEDS`, the current marked,

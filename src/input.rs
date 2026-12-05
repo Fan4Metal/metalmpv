@@ -106,6 +106,14 @@ pub enum Cmd {
     CycleOnTop,
     SetOnTop(crate::settings::OnTop),
     SetRepeat(crate::playlist::Repeat),
+    /// What is done at the end of playback, and when (`after.rs`).
+    SetAfter(crate::after::Action),
+    SetAfterWhen(crate::after::When),
+    /// The sleep timer for so many minutes, or off.
+    SetSleepTimer(Option<u32>),
+    /// The sleep timer's next length, after the last off (no key by
+    /// default).
+    CycleSleepTimer,
     /// Open or close the tracks window (`T`).
     ToggleTracks,
     /// The next audio track (`A`), the next subtitles or none (`S`, `J`),

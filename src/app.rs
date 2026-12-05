@@ -52,6 +52,7 @@ use crate::win;
 
 mod commands;
 mod comparison;
+mod ending;
 mod events;
 mod files;
 mod fullscreen;
@@ -259,6 +260,16 @@ pub struct App {
     /// positions are saved in `logic` (winit does not close the window for
     /// either); why, for the log.
     save_now: Option<&'static str>,
+    /// What is done at the end of playback and when (`after.rs`; for
+    /// the session).
+    after: (crate::after::Action, crate::after::When),
+    sleep_timer: Option<crate::after::Timer>,
+    /// The volume before the sleep timer's fade.
+    fade_from: Option<f64>,
+    /// The end's action about to be done, which can be cancelled.
+    countdown: Option<crate::after::Countdown>,
+    /// The computer shuts down once the player has closed (`on_exit`).
+    shut_down_on_exit: bool,
     /// The right button went down on the picture: the context menu opens
     /// when it is let go.
     menu_press: bool,
@@ -517,6 +528,11 @@ impl App {
             title_strip: false,
             shown_over: (false, false),
             save_now: None,
+            after: Default::default(),
+            sleep_timer: None,
+            fade_from: None,
+            countdown: None,
+            shut_down_on_exit: false,
             menu_press: false,
             middle_press: false,
             disc_hover: None,
@@ -816,6 +832,7 @@ impl eframe::App for App {
         if let Some(answer) = self.dialogs.take() {
             self.answer(answer);
         }
+        self.follow_after(ctx, frame);
         if let Some(why) = self.save_now.take()
             && let Some(storage) = frame.storage_mut()
         {
@@ -1044,6 +1061,7 @@ impl eframe::App for App {
         if fullscreen {
             self.fullscreen_controls(&ctx, &state, &title, &mut cmds);
         }
+        self.countdown_window(&ctx);
 
         let prefs_before = self.settings.track_prefs.clone();
         let several_before = self.settings.several_copies;
@@ -1324,8 +1342,10 @@ impl eframe::App for App {
             Adjust::default()
         };
         if let Some(player) = &self.player {
-            self.settings.volume = player.state.volume;
             self.settings.mute = player.state.mute;
+        }
+        if let Some(volume) = self.volume_to_keep() {
+            self.settings.volume = volume;
         }
         // The restored rectangle of a maximized window (eframe saves the
         // maximized size); not in fullscreen, where it is the screen.
@@ -1398,6 +1418,19 @@ impl eframe::App for App {
         }
         if !closing.iter().all(|c| c.wait_until(deadline)) {
             log::warn!("an mpv core did not end in {:?}", crate::player::CLOSE_WAIT);
+        }
+        // After playback (`after.rs`), once everything is saved and closed.
+        if self.shut_down_on_exit
+            && let Err(e) = win::power(win::Power::ShutDown)
+        {
+            log::warn!("cannot shut down: {e}");
+            win::error_box(
+                crate::APP_NAME,
+                &tr!(
+                    format!("The computer could not be shut down.\n\n{e}"),
+                    format!("Не удалось выключить компьютер.\n\n{e}")
+                ),
+            );
         }
         // After eframe's save: the installer starts the program again
         // (`/relaunch=1`, tools/setup.iss).

@@ -317,6 +317,7 @@ actions! {
     LoopClear "loop_clear" Playback Cmd::LoopClear, [Chord::key(Key::Backslash)];
     SaveClip "save_clip" Files Cmd::SaveClip, [Chord::of(Press::Key(Key::S), true, false, true)];
     LoopCycle "loop_cycle" Playback Cmd::CycleLoop, [];
+    SleepTimer "sleep_timer" Playback Cmd::CycleSleepTimer, [];
 
     VolumeUp "volume_up" Sound Cmd::Volume(VOLUME_STEP), [Chord::key(Key::ArrowUp)];
     VolumeDown "volume_down" Sound Cmd::Volume(-VOLUME_STEP), [Chord::key(Key::ArrowDown)];
@@ -496,6 +497,10 @@ impl Action {
             Action::LoopCycle => tr!(
                 "A-B repeat: start, end, off",
                 "Повтор A-B: начало, конец, выключить"
+            ),
+            Action::SleepTimer => tr!(
+                "Sleep timer: 15, 30, 45, 60, 90, 120 min, off",
+                "Таймер сна: 15, 30, 45, 60, 90, 120 мин, выкл."
             ),
             Action::VolumeUp => tr!("Volume up", "Громче"),
             Action::VolumeDown => tr!("Volume down", "Тише"),

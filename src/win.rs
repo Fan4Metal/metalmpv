@@ -1708,6 +1708,103 @@ pub fn keep_awake(awake: Awake) {
     unsafe { SetThreadExecutionState(ES_CONTINUOUS | flags) };
 }
 
+/// What the computer is told to do at the end of playback (`after.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Power {
+    Sleep,
+    ShutDown,
+}
+
+/// Put the computer to sleep (returns once it woke) or start shutting it
+/// down (programs with unsaved work may still stop it: not forced).
+/// Both need the shutdown privilege, which a user has but a process gets
+/// switched off.
+pub fn power(what: Power) -> Result<(), String> {
+    use windows_sys::Win32::System::Power::SetSuspendState;
+    // user32 is declared by hand, to spare a `windows-sys` feature.
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn ExitWindowsEx(flags: u32, reason: u32) -> i32;
+    }
+    const EWX_POWEROFF: u32 = 0x08;
+    const SHTDN_REASON_MAJOR_APPLICATION: u32 = 0x0004_0000;
+    const SHTDN_REASON_FLAG_PLANNED: u32 = 0x8000_0000;
+    shutdown_privilege()?;
+    let ok = match what {
+        Power::Sleep => unsafe { SetSuspendState(false, false, false) },
+        Power::ShutDown => unsafe {
+            ExitWindowsEx(
+                EWX_POWEROFF,
+                SHTDN_REASON_MAJOR_APPLICATION | SHTDN_REASON_FLAG_PLANNED,
+            ) != 0
+        },
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error().to_string())
+    }
+}
+
+/// Switch on the process's `SeShutdownPrivilege`.
+fn shutdown_privilege() -> Result<(), String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError, HANDLE};
+    use windows_sys::Win32::Security::{
+        AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
+        SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let error = || std::io::Error::last_os_error().to_string();
+    let mut token: HANDLE = std::ptr::null_mut();
+    let opened = unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+            &mut token,
+        )
+    };
+    if opened == 0 {
+        return Err(error());
+    }
+    let mut privileges = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        Privileges: [LUID_AND_ATTRIBUTES {
+            Luid: Default::default(),
+            Attributes: SE_PRIVILEGE_ENABLED,
+        }],
+    };
+    let result = if unsafe {
+        LookupPrivilegeValueW(
+            std::ptr::null(),
+            SE_SHUTDOWN_NAME,
+            &mut privileges.Privileges[0].Luid,
+        )
+    } == 0
+    {
+        Err(error())
+    } else {
+        let adjusted = unsafe {
+            AdjustTokenPrivileges(
+                token,
+                0,
+                &privileges,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        // It succeeds also when the privilege was not given (then
+        // ERROR_NOT_ALL_ASSIGNED).
+        if adjusted == 0 || unsafe { GetLastError() } != ERROR_SUCCESS {
+            Err(error())
+        } else {
+            Ok(())
+        }
+    };
+    unsafe { CloseHandle(token) };
+    result
+}
+
 /// The user's Pictures folder, wherever it was moved (OneDrive).
 pub fn pictures_dir() -> Option<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
@@ -1834,6 +1931,13 @@ pub fn double_click_time() -> f64 {
 
 #[cfg(test)]
 mod tests {
+    /// The process may switch the shutdown privilege on (what `power`
+    /// needs; the power itself is not tried).
+    #[test]
+    fn shutdown_privilege() {
+        assert_eq!(super::shutdown_privilege(), Ok(()));
+    }
+
     /// A date takes the zone's rules of its year: on a Moscow machine,
     /// 2013 was UTC+4 and 2020 UTC+3 (elsewhere only the call is tried).
     #[test]
