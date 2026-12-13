@@ -19,6 +19,7 @@
 //! context menu), `playlist_window`, `system` (Windows: hooked messages,
 //! the taskbar, media controls, sleep) and `mini` (the mini player).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
@@ -86,6 +87,10 @@ const MIN_LOOP: f64 = 0.1;
 /// another). Short: a double click on another file comes later and
 /// plays it; with 1.5 s it was added to the playlist.
 const SAME_BATCH: Duration = Duration::from_millis(300);
+/// How long after a selection's first file the first of it by name still
+/// takes over from the one playing: its start, before anything is seen of
+/// it.
+const SELECTION_FIRST_FOR: Duration = Duration::from_secs(1);
 /// How long the window stays cloaked at most as it is shown (maximized).
 const UNCLOAK_TIMEOUT: Duration = Duration::from_secs(1);
 /// Frames the window paints, cloaked, before it is shown.
@@ -195,6 +200,9 @@ pub struct App {
     /// files were opened: Explorer starts one copy per selected file, and
     /// the others' files join the first's.
     last_received: Option<Instant>,
+    /// The files of the last Explorer selection, whose processes hand
+    /// them over in no order: put in order as they come.
+    selection: Option<Selection>,
     /// The window title shown, to change it only when it changes.
     shown_title: String,
     /// The window is cloaked until it has painted a few frames (else it
@@ -506,6 +514,7 @@ impl App {
             playlist_painted: 0,
             seek_drag: None,
             last_received: (!files.is_empty()).then(Instant::now),
+            selection: None,
             shown_title: String::new(),
             cloak,
             pending: Vec::new(),
@@ -568,7 +577,7 @@ impl App {
         if files.is_empty() && compare_request.is_none() {
             app.restore_playlist();
         } else if !files.is_empty() {
-            app.open(files);
+            app.open_selection(files);
         }
         if let Some(request) = compare_request {
             app.request_compare(request);
@@ -672,6 +681,53 @@ impl App {
                 format!("[ Added to the playlist: {added} ]"),
                 format!("[ Добавлено в плейлист: {added} ]")
             )));
+        }
+    }
+
+    /// Open the files of a start, perhaps the first of an Explorer
+    /// selection: the files of its other starts are put in order among
+    /// them ([`Self::add_to_selection`]).
+    fn open_selection(&mut self, paths: Vec<PathBuf>) {
+        let files = paths.iter().cloned().collect();
+        self.open(paths);
+        self.selection = Some(Selection {
+            files,
+            since: Instant::now(),
+            epoch: self.playlist.epoch(),
+        });
+    }
+
+    /// Add the files of another start of a selection: Explorer starts one
+    /// process per file, and they come in the order the processes got here.
+    /// The selection's entries are put in the order of their names; in its
+    /// first moments the first of them plays instead of the first start's.
+    fn add_to_selection(&mut self, paths: Vec<PathBuf>) {
+        self.add(paths.clone());
+        let epoch = self.playlist.epoch();
+        let mut selection = match self.selection.take() {
+            Some(s) if s.epoch == epoch => s,
+            // The list replaced since: a selection of its own.
+            _ => Selection {
+                files: HashSet::new(),
+                since: Instant::now(),
+                epoch,
+            },
+        };
+        selection.files.extend(paths);
+        let first = self.playlist.sort_among(&selection.files);
+        let playing_one = self
+            .playlist
+            .current_path()
+            .is_some_and(|p| selection.files.contains(p));
+        let early = selection.since.elapsed() < SELECTION_FIRST_FOR;
+        self.selection = Some(selection);
+        if let Some(first) = first
+            && playing_one
+            && early
+            && self.playlist.current() != Some(first)
+        {
+            log::debug!("the selection's first by name plays");
+            self.play(first);
         }
     }
 
@@ -795,6 +851,16 @@ impl App {
 /// NaN or less than zero none.
 fn rest_of(seconds: f32) -> Duration {
     Duration::try_from_secs_f32(seconds.max(0.0)).unwrap_or(Duration::MAX)
+}
+
+/// The files of an Explorer selection, each handed over by a process of
+/// its own.
+struct Selection {
+    files: HashSet<PathBuf>,
+    /// When its first file came.
+    since: Instant,
+    /// The playlist they are in (`Playlist::epoch`).
+    epoch: u64,
 }
 
 /// Files that came at `at` join those that came last (at `last`): Explorer

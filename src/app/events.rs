@@ -24,9 +24,9 @@ impl App {
                     if batch { "added" } else { "opened" }
                 );
                 if batch {
-                    self.add(paths);
+                    self.add_to_selection(paths);
                 } else {
-                    self.open(paths);
+                    self.open_selection(paths);
                 }
             }
             if let Some(request) = compare {

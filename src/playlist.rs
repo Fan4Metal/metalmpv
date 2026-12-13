@@ -827,6 +827,37 @@ impl Playlist {
         self.changed();
     }
 
+    /// Put the entries that are among `paths` in the order of their file
+    /// names, as Explorer lists them, in the places they hold; the others
+    /// stay put, the current entry follows its file. The index of the first
+    /// of them. Explorer starts one process per file of a selection, and
+    /// their files come in the order the processes got there.
+    pub fn sort_among(&mut self, paths: &HashSet<PathBuf>) -> Option<usize> {
+        let places: Vec<usize> = (0..self.items.len())
+            .filter(|&i| paths.contains(&self.items[i]))
+            .collect();
+        let mut keyed: Vec<(String, PathBuf)> = places
+            .iter()
+            .map(|&i| (name_of(&self.items[i]), self.items[i].clone()))
+            .collect();
+        keyed.sort_by(|(ka, a), (kb, b)| natural_cmp(ka, kb).then_with(|| a.cmp(b)));
+        let moved = places
+            .iter()
+            .zip(&keyed)
+            .any(|(&i, (_, p))| self.items[i] != *p);
+        if moved {
+            let current = self.current.and_then(|i| self.items.get(i)).cloned();
+            for (&i, (_, p)) in places.iter().zip(keyed) {
+                self.items[i] = p;
+            }
+            self.current = current.and_then(|p| self.items.iter().position(|i| *i == p));
+            // The place of a playing entry taken out means nothing now.
+            self.after_gone = None;
+            self.changed();
+        }
+        places.first().copied()
+    }
+
     /// The entry after the current one (after the place of the playing
     /// one taken out), if any.
     pub fn next(&self) -> Option<usize> {
@@ -1709,6 +1740,23 @@ mod tests {
         p.set_current(1);
         assert_eq!(p.current_path(), Some(Path::new("d")));
         assert_eq!(p.next(), None);
+    }
+
+    #[test]
+    fn a_selection_is_put_in_order_among_the_others() {
+        // The files of an Explorer selection came in the order their
+        // processes got there, after an entry of the list before.
+        let mut p = list(&["z.mkv", "ep10.mkv", "x.mkv", "ep2.mkv", "ep1.mkv"]);
+        p.set_current(3);
+        let selection: HashSet<PathBuf> = ["ep10.mkv", "ep2.mkv", "ep1.mkv", "gone.mkv"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(p.sort_among(&selection), Some(1));
+        let names: Vec<_> = p.items().iter().map(|i| i.to_string_lossy()).collect();
+        assert_eq!(names, ["z.mkv", "ep1.mkv", "x.mkv", "ep2.mkv", "ep10.mkv"]);
+        assert_eq!(p.current_path(), Some(Path::new("ep2.mkv")));
+        assert_eq!(p.sort_among(&HashSet::new()), None);
     }
 
     #[test]
