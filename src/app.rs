@@ -377,6 +377,7 @@ impl App {
         let mut cloak = None;
         if let Some(hwnd) = hwnd {
             win::round_corners(hwnd);
+            win::dwm_draws_frame(hwnd);
             let wake = ctx.clone();
             win::hook_window(hwnd, move || wake.request_repaint());
             win::set_snap(settings.snap_to_centre);

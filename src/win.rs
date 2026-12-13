@@ -518,6 +518,22 @@ pub fn round_corners(hwnd: isize) {
     dwm_set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
 }
 
+/// DWM draws the player's frame whatever its styles
+/// (`DWMWA_NCRENDERING_POLICY` = `DWMNCRP_ENABLED`). By default it draws
+/// it as the styles say, and in fullscreen winit takes the caption styles
+/// off. Leaving it, the styles came back, the window took its place back,
+/// and before DWM took the frame again uxtheme drew a frame of its own:
+/// for the `WM_NCPAINT` of the whole frame, a whole classic Windows frame
+/// over the window, client area and all, which flashed over the stale
+/// fullscreen picture for a frame of the screen (about one exit in six).
+/// Not painting that message ended the flash but not uxtheme's part: it
+/// also gave the window a region with rounded top corners.
+pub fn dwm_draws_frame(hwnd: isize) {
+    const DWMWA_NCRENDERING_POLICY: u32 = 2;
+    const DWMNCRP_ENABLED: i32 = 2;
+    dwm_set(hwnd, DWMWA_NCRENDERING_POLICY, DWMNCRP_ENABLED);
+}
+
 /// Hide the window from the screen while it keeps working (`DWMWA_CLOAK`),
 /// or show it again.
 pub fn cloak(hwnd: isize, on: bool) {
